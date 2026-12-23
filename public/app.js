@@ -1,0 +1,238 @@
+{
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const main = $('#main');
+const MODES = {
+  open: { tab: 'פותחים עסק', h: 'ספרו על העסק שאתם רוצים לפתוח', sub: 'במילים שלכם: איפה, כמה מ״ר, כמה מקומות, מה מגישים ועד מתי פתוח.', btn: 'הפקת דוח דרישות', get: ['העובדות שהבנו, עם אפשרות לתקן', 'הדרישות שחלות עליכם, עם מקור ופעולה', 'מה עוד חסר כדי לדעת בוודאות'] },
+  change: { tab: 'משנים עסק', h: 'מה המצב היום ומה אתם רוצים לשנות?', sub: 'כתבו מה יש היום ומה ישתנה: תפריט, שטח, מקומות, שעות או ישיבה בחוץ.', btn: 'בדיקת השינוי', get: ['אם נדרשת בקשה חדשה', 'רק הדרישות שהשתנו בעקבות השינוי', 'מה צריך לברר לפני שמתחילים'] },
+  desk: { tab: 'דלפק הרישוי', h: 'הדביקו פנייה של מבקש רישיון', sub: 'לעובדות המחלקה: המערכת בודקת אילו מסמכים צורפו ומכינה טיוטת תשובה.', btn: 'בדיקת הפנייה', get: ['טבלת מסמכים: צורף, חסר או לא תקין', 'הציטוט מהפנייה שעליו הסתמכנו', 'טיוטת תשובה, לשליחה רק אחרי אישור שלכם'] }
+};
+const TABS = { home: 'בית', ...Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.tab])), tests: 'בדיקות', rules: 'ידע וכללים' };
+const state = { open: {}, change: {}, desk: {}, tests: { rows: {}, running: false }, tab: 'home' };
+Object.assign(state.open, { wiz: {}, step: 0, free: false });
+try { const o = JSON.parse(sessionStorage.getItem('rb') || '{}'); for (const k in MODES) Object.assign(state[k], o.inputs?.[k]); } catch {}
+
+// היסטוריית ההרצות נשמרת בדפדפן הזה. להעברה הלאה יש כפתור העתקה בלשונית ״בדיקות״.
+const RUNS = 'rb-runs';
+try { state.tests.past = JSON.parse(localStorage.getItem(RUNS) || '[]'); } catch {}
+if (state.tests.past?.[0]) state.tests.rows = Object.fromEntries(state.tests.past[0].rows.map(r => [r.id, r]));
+
+async function ai(body, onText, signal) {
+  const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (!res.ok) throw { code: (await res.json().catch(() => ({}))).code };
+  const reader = res.body.getReader(), dec = new TextDecoder(); let text = '';
+  for (;;) { const { done, value } = await reader.read(); if (done) break; text += dec.decode(value, { stream: true }); onText?.({ text }); }
+  return text + dec.decode();
+}
+async function run(mode, input, onText, signal, known) {
+  const text = await ai({ mode, input }, onText, signal);
+  let raw; try { raw = parseJSON(text); } catch { throw { code: 'bad_json' }; }
+  return process(mode, raw, input, known);
+}
+const ERR = { no_key: 'חסר מפתח Gemini. ב-AI Studio מגדירים אותו ב-Settings, תחת Secrets, בשם GEMINI_API_KEY.', rate_limited: 'יש כרגע עומס. נסו שוב בעוד דקה.', bad_json: 'התשובה חזרה בצורה לא תקינה ולכן לא הוצגה. נסו שוב.', stop: 'הבדיקה נעצרה.' };
+const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'משהו השתבש והבדיקה לא הושלמה. נסו שוב.');
+
+const srcLine = r => [r.src, r.src2].filter(Boolean).map((k, i) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${i === 0 && r.pg ? `, ${/^\d/.test(r.pg) ? 'עמ׳ ' : ''}${r.pg}` : ''} (${SOURCES[k].date})`).join(' · ');
+const reqHTML = (r, res, tick) => `<div class="req${res.done?.[r.id] ? ' ok' : ''}"><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' ? '<span class="tag new">חדש בעקבות השינוי</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
+<p>${esc(r.d)}</p>${res.why[r.id] && r.s !== 'no' ? `<p class="why">${esc(res.why[r.id])}</p>` : ''}<p class="act">${esc(r.rule.a)}</p><p class="src">מקור: ${srcLine(r.rule)}</p>${tick ? `<label class="done"><input type="checkbox" data-done="${r.id}"${res.done?.[r.id] ? ' checked' : ''}> טופל</label>` : ''}</div>`;
+const group = (t, rows, res) => rows.length ? `<h3 class="grp">${t} <b>${rows.length}</b></h3>${rows.map(r => reqHTML(r, res)).join('')}` : '';
+const factsHTML = res => {
+  const keys = Object.keys(FIELDS).filter(k => res.profile[k] !== null || ['area_m2', 'seats', 'meat_fish', 'cooking'].includes(k));
+  return `<h3 class="grp">מה הבנו</h3><p class="sub">טעות? תקנו כאן, והרשימה תתעדכן מיד.</p><div class="facts">${keys.map(k => {
+    const [l, t] = FIELDS[k], v = res.profile[k], q = res.manual?.[k] ? 'תוקן ידנית' : v !== null ? res.evidence?.[k] : '';
+    return `<div><label for="f-${k}">${l}</label>${t === 'num' ? `<input id="f-${k}" data-f="${k}" type="number" min="0" inputmode="numeric" value="${v ?? ''}" placeholder="לא נאמר">` :
+      `<select id="f-${k}" data-f="${k}"><option value="">לא נאמר</option><option value="1"${v === true ? ' selected' : ''}>כן</option><option value="0"${v === false ? ' selected' : ''}>לא</option></select>`}${q ? (res.manual?.[k] ? `<q style="quotes:none">${q}</q>` : `<q>${esc(q)}</q>`) : ''}</div>`;
+  }).join('')}</div>`;
+};
+const STAT = { present: 'צורף', missing: 'חסר', defect: 'לא תקין', unclear: 'לא ברור' };
+function guardLine(l) {
+  const p = [];
+  if (l.dropped.length) p.push(`נמחקו ${l.dropped.length} קביעות בלי ציטוט תואם (${l.dropped.map(esc).join(', ')})`);
+  if (l.added.length) p.push(`הקוד השלים ${l.added.length} פריטים שה-AI לא הסביר (${l.added.map(esc).join(', ')})`);
+  if (l.conflict.length) p.push(`הוסר הסבר שסתר את הבדיקה (${l.conflict.map(esc).join(', ')})`);
+  if (l.extra.length) p.push(`הטיוטה מזכירה מסמך שלא נדרש כאן: ${l.extra.map(esc).join(', ')}. מחקו לפני שליחה`);
+  if (l.unknown.length) p.push(`נמחקו ${l.unknown.length} דרישות בלי מקור`);
+  if (l.blocked) p.push('נחסם ניסוח שמבטיח אישור או פטור');
+  return `<p class="guard"><b>בקרה:</b> ${p.join('. ') || 'כל העובדות נמצאו בטקסט, וכל הדרישות קושרו למקור'}.</p>`;
+}
+function resultHTML(mode, res) {
+  if (res.scope === 'out') return `<p class="verdict">זה מחוץ לתחום של המערכת</p><p>${esc(res.scope_reason)}</p><p class="sub">אנחנו מכסים רק בתי קפה ומסעדות בתל אביב-יפו, ולא ממציאים תשובות לשאר.</p>`;
+  const Y = res.rows.filter(r => r.s === 'yes'), A = res.rows.filter(r => r.s === 'ask'), N = res.rows.filter(r => r.s === 'no');
+  const flags = res.flags.length ? `<p class="msg"><b>שימו לב:</b> ${res.flags.map(esc).join(' ')}</p>` : '';
+  const qs = res.questions.length ? `<h3 class="grp">שאלות פתוחות</h3><ul>${res.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : '';
+  const askBox = `<section class="chat"><h2>שאלו על העסק שלכם</h2><p class="sub">התשובות נשענות רק על הדרישות שבדוח. בלי מקור, אין תשובה.</p><div data-log aria-live="polite">${(res.chat || []).map(chatHTML).join('')}</div>${res.chat?.length ? '' : `<div class="topics">${(mode === 'open' ? ['מה הכי דחוף לברר לפני חתימה?', 'כמה זמן ייקח לקבל היתר?', 'מה ישתנה אם אוסיף בשר לתפריט?'] : ['מה עושים קודם?', 'אילו מסמכים צריך להכין מחדש?']).map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form data-ask class="row"><input id="q-${mode}" aria-label="שאלה על העסק" autocomplete="off" placeholder="כתבו שאלה"><button class="go">שליחה</button></form></section>`;
+  if (mode === 'desk') {
+    const need = res.docs.filter(d => d.need !== 'no'), bad = need.filter(d => d.s !== 'present'), order = { defect: 0, missing: 1, unclear: 2, present: 3 };
+    return `${flags}<p class="verdict">${bad.length ? `${bad.length} מתוך ${need.length} מסמכים דורשים טיפול` : `כל ${need.length} המסמכים צורפו. אפשר להעביר לבדיקת עובדת`}</p><p>${esc(res.summary)}</p>
+<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${STAT[d.s]}</td><td>${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
+${qs}${res.draft ? `<div class="draft"><h3 class="grp" style="margin-top:0">טיוטת תשובה</h3><textarea id="draft" aria-label="טיוטת תשובה">${esc(res.draft)}</textarea><label class="chk"><input type="checkbox" id="okd"> קראתי, בדקתי מול התיק ואני מאשרת את הנוסח</label><button class="go" id="copyd" disabled>העתקה לשליחה</button> <span class="src">המערכת לא שולחת בעצמה ולא מאשרת בקשות.</span></div>` : ''}
+${factsHTML(res)}${guardLine(res.log)}`;
+  }
+  if (mode === 'change') {
+    const ch = res.rows.filter(r => r.changed), must = ch.filter(r => r.s === 'yes'), r21 = res.rows.find(r => r.id === 'R21');
+    return `${flags}<p class="verdict">${r21.s === 'yes' ? 'נדרשת בקשה חדשה לרישיון' : 'השינוי דורש היתר או בירור'}, ${must.length} דרישות השתנו</p><p>${esc(res.summary)}</p>
+${group('חדש או השתנה', must, res)}${group('צריך בירור', ch.filter(r => r.s === 'ask'), res)}${qs}${factsHTML(res)}<details><summary>דרישות שממשיכות לחול (${Y.filter(r => !r.changed).length})</summary>${Y.filter(r => !r.changed).map(r => reqHTML(r, res)).join('')}</details>${askBox}${guardLine(res.log)}`;
+  }
+  const all = [...Y, ...A], T = res.topic, vis = all.filter(r => !T || r.rule.c === T), dn = all.filter(r => res.done?.[r.id]).length;
+  return `${flags}<p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p>
+<p style="margin:0">טופלו ${dn} מתוך ${all.length}</p><div class="prog"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div>
+<div class="topics"><button data-topic="" aria-pressed="${!T}">הכול (${all.length})</button>${Object.entries(TOPICS).map(([k, t]) => [k, t, all.filter(r => r.rule.c === k).length]).filter(x => x[2]).map(([k, t, n]) => `<button data-topic="${k}" aria-pressed="${T === k}">${t} (${n})</button>`).join('')}</div>
+${Object.entries(STAGES).map(([n, t]) => { const g = vis.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
+${qs}<details><summary>נבדק ולא חל (${N.length})</summary><p>${N.map(r => esc(r.rule.t)).join(' · ')}</p></details><div class="row"><button class="ghost" id="copyr">העתקת הדוח</button></div>${askBox}${factsHTML(res)}${guardLine(res.log)}`;
+}
+
+const chatHTML = c => `<p class="q">${esc(c.q)}</p><div class="a">${c.html || esc(c.wait)}</div>`;
+function drawHome() {
+  main.innerHTML = `<section class="hero"><div class="w"><h1>יודעים מה צריך, לפני שמתחילים</h1><p class="lead">בית קפה או מסעדה קטנה בתל אביב-יפו? המערכת קוראת מה שאתם מספרים, בודקת מול ${RULES.length} דרישות ומראה מה חל עליכם, למה ולפי איזה מסמך.</p>
+<div class="doors"><button data-tab="open"><b>פותחים עסק</b>שישה צעדים קצרים, ובסוף רשימת משימות לפי סדר.<span>להתחיל</span></button><button data-tab="change"><b>משנים עסק קיים</b>תפריט, שטח, שעות או שולחנות בחוץ: מה זה מפעיל?<span>לבדוק שינוי</span></button><button data-tab="desk"><b>עובדים במחלקת רישוי</b>מה צורף לפנייה, מה חסר, וטיוטת תשובה לאישור.<span>לבדוק פנייה</span></button></div></div></section>
+<div class="flow"><div><h3>ה-AI מקשיב</h3><p>הופך את המילים שלכם לעובדות, ומראה מאיזה משפט לקח כל אחת.</p></div><div><h3>הקוד בודק אותו</h3><p>עובדה בלי ציטוט נמחקת. כל הדרישות נבדקות, גם אם ה-AI שכח אחת.</p></div><div><h3>אתם מחליטים</h3><p>כל עובדה ניתנת לתיקון. כשהמקורות סותרים או חסר מידע, זה כתוב, ולא מנחשים.</p></div></div>`;
+}
+function drawWiz() {
+  const s = state.open, S = STEPS[s.step];
+  main.innerHTML = `<div class="wiz"><div class="seg"><button aria-pressed="true">שאלון</button><button aria-pressed="false" data-free="1">לכתוב חופשי</button></div>
+<div class="bar" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i <= s.step ? 'on' : ''}"></i>`).join('')}</div><p class="sub" style="margin:0">צעד ${s.step + 1} מתוך ${STEPS.length}</p><h2 id="wh" tabindex="-1">${S.t}</h2>
+${S.q.map(q => q.type ? `<div class="fld"><label for="w-${q.k}">${q.l}</label>${q.h ? `<small>${q.h}</small>` : ''}${q.type === 'area' ? `<textarea id="w-${q.k}" data-w="${q.k}" maxlength="1500" placeholder="${q.ph || ''}">${esc(s.wiz[q.k])}</textarea>` : `<input id="w-${q.k}" data-w="${q.k}" type="${q.type}" ${q.type === 'number' ? 'min="0" inputmode="numeric"' : 'maxlength="120"'} placeholder="${q.ph || ''}" value="${esc(s.wiz[q.k])}">`}</div>`
+    : `<fieldset class="fld"><legend>${q.l}</legend>${q.h ? `<small>${q.h}</small>` : ''}<div class="pick" style="margin-top:8px">${YN.map(([v, l]) => `<label><input type="radio" name="w-${q.k}" data-w="${q.k}" value="${v}"${s.wiz[q.k] === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`).join('')}
+${s.werr ? `<p class="msg">${s.werr}</p>` : ''}<div class="row"><button class="go" id="wn">${s.step === STEPS.length - 1 ? 'הפקת הדוח' : 'הלאה'}</button>${s.step ? '<button class="ghost" id="wb">חזרה</button>' : ''}</div></div>`;
+}
+function drawWizOut() {
+  main.innerHTML = `<div class="row" style="margin:0 0 18px"><button class="ghost" id="wedit">חזרה לשאלון</button><button class="ghost" id="stop" hidden>עצירה</button><button class="ghost" id="wnew">עסק אחר</button><button id="go" hidden></button></div><section id="out" aria-live="polite" style="max-width:860px"></section>`;
+  paint('open');
+}
+function draw() {
+  $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${k === state.tab}">${t}</button>`).join('');
+  $('#awn').hidden = state.tab === 'home';
+  if (state.tab === 'home') return drawHome();
+  if (state.tab === 'open' && !state.open.free) return state.open.view ? drawWizOut() : drawWiz();
+  if (state.tab === 'tests') return drawTests();
+  if (state.tab === 'rules') return drawRules();
+  const m = state.tab, M = MODES[m], s = state[m];
+  main.innerHTML = `<div class="two"><section>${m === 'open' ? '<div class="seg"><button aria-pressed="false" data-free="0">שאלון</button><button aria-pressed="true">לכתוב חופשי</button></div>' : ''}<h2>${M.h}</h2><p class="sub">${M.sub}</p>
+<textarea id="in-${m}" maxlength="4000" aria-label="${M.h}">${esc(s.input ?? '')}</textarea>
+<div class="row"><button class="go" id="go">${M.btn}</button><button class="ghost" id="stop" hidden>עצירה</button></div>
+<div class="eg"><p>או נסו דוגמה</p>${CASES.filter(c => c.mode === m).map(c => `<button data-case="${c.id}">${esc(c.name)} <small>${esc(c.kind)}</small></button>`).join('')}</div></section>
+<section id="out" aria-live="polite"></section></div>`;
+  paint(m);
+}
+function paint(m) {
+  const s = state[m], out = $('#out'); if (!out || state.tab !== m) return;
+  $('#go').disabled = !!s.busy; $('#stop').hidden = !s.busy;
+  out.innerHTML = s.busy ? `<div class="empty"><p class="verdict">קורא ומצליב מול ${RULES.length} דרישות</p><p id="prog">${esc(s.prog || 'מתחיל')}</p></div>`
+    : s.error ? `<p class="msg">${esc(s.error)}</p>`
+    : s.res ? resultHTML(m, s.res)
+    : `<div class="empty"><b>מה תקבלו</b><ol>${MODES[m].get.map(x => `<li>${x}</li>`).join('')}</ol></div>`;
+}
+async function go(m, text, known) {
+  const s = state[m], input = text ?? $('#in-' + m).value.trim();
+  if (input.length < 12) { s.error = 'כתבו לפחות משפט אחד, או בחרו דוגמה.'; s.res = null; return paint(m); }
+  Object.assign(s, { input: text ? s.input : input, busy: true, error: '', res: null, prog: '', ctl: new AbortController() }); save(); paint(m);
+  try {
+    s.res = await run(m, input, ({ text }) => {
+      s.prog = /"(why|docs)"/.test(text) ? `בודק: ${new Set(text.match(/"[RD]\d+"/g) || []).size} פריטים עד עכשיו` : /"evidence"/.test(text) ? 'מצמיד ציטוט לכל עובדה' : 'מחלץ עובדות מהטקסט';
+      const p = $('#prog'); if (p && state.tab === m) p.textContent = s.prog;
+    }, s.ctl.signal, known);
+  } catch (e) { s.error = errText(e); }
+  s.busy = false; paint(m);
+}
+const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => [k, k === 'open' ? { input: state[k].input, wiz: state[k].wiz, step: state[k].step, free: state[k].free } : { input: state[k].input }])) })); } catch {} };
+
+function drawTests() {
+  const T = state.tests, rows = CASES.map(c => T.rows[c.id] || RECORDED?.rows.find(r => r.id === c.id)), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
+  const past = (T.past || []).slice(0, 8);
+  main.innerHTML = `<h2>9 בדיקות, הרצה חיה</h2><p class="sub">לכל מסך שני מקרים רגילים ואחד קשה. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
+<p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
+<div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
+<table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${CASES.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span></td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
+${past.length ? `<h3 class="grp">הרצות קודמות</h3><ul>${past.map(p => `<li>${esc(new Date(p.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}: ${p.rows.filter(r => r.pass).length} מתוך ${p.rows.length}, גרסה ${esc(p.version)}</li>`).join('')}</ul>` : ''}`;
+}
+async function runAll() {
+  const T = state.tests; T.running = true; T.rows = {}; const rows = [];
+  for (const c of CASES) {
+    T.now = c.id; T.note = `מריץ ${rows.length + 1} מתוך ${CASES.length}`; if (state.tab === 'tests') drawTests();
+    const t0 = Date.now(); let r;
+    try {
+      let res;
+      for (let n = 0; !res; n++) try { res = await run(c.mode, c.input); } catch (e) {
+        if (e?.code !== 'rate_limited' || n === 3) throw e;
+        T.note = `הגענו למכסה לדקה. ממשיך לבד בעוד חצי דקה (${rows.length} מתוך ${CASES.length} הושלמו)`; if (state.tab === 'tests') drawTests();
+        await new Promise(ok => setTimeout(ok, 30000));
+      }
+      const ch = c.check(res), bad = ch.filter(x => !x[1]);
+      r = { id: c.id, pass: !bad.length, actual: bad.length ? 'לא התקיים: ' + bad.map(x => x[0]).join(', ') : ch.map(x => x[0]).join(', '), result: JSON.stringify({ ...res, rows: res.rows?.map(x => ({ id: x.id, s: x.s, changed: !!x.changed })) }) };
+    } catch (e) {
+      if (['no_key', 'rate_limited'].includes(e?.code)) { T.note = errText(e); break; }
+      r = { id: c.id, pass: false, actual: errText(e), result: '' };
+    }
+    r.sec = Math.round((Date.now() - t0) / 1000); rows.push(r); T.rows[c.id] = r;
+  }
+  T.running = false; T.now = null;
+  if (rows.length === CASES.length) {
+    T.note = `הגדרת תפקיד ${PROMPT_VERSION}`;
+    const rec = { at: new Date().toISOString(), version: PROMPT_VERSION, rows }; T.past = [rec, ...(T.past || [])];
+    try { localStorage.setItem(RUNS, JSON.stringify(T.past.slice(0, 5))); T.note += '. ההרצה נשמרה בדפדפן הזה'; } catch {}
+  }
+  if (state.tab === 'tests') drawTests();
+}
+function drawRules() {
+  main.innerHTML = `<h2>מה משותף לכל המסכים</h2><p class="sub">בסיס ידע אחד, הגדרת תפקיד אחת ובקרה אחת. מסך שמתעדכן כאן מתעדכן בכולם.</p>
+<div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מסביר למה דרישה חלה דווקא על העסק הזה</li><li>מזהה מסמכים ומנסח טיוטות ושאלות</li></ul></div>
+<div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
+<div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>מסמכים מזוהים לפי מה שכתוב בפנייה, לא מקובץ מצורף</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
+<p class="sub">הרעיון של שאלון ודוח אישי נשען על <a href="https://rishui.a-impact.co.il/" target="_blank" rel="noopener">מערכת קיימת לרישוי עסקים</a>. מסכי השינוי והדלפק, הבקרה והבדיקות נבנו לפרויקט הזה.</p><h3 class="grp">מקורות</h3><ul>${Object.values(SOURCES).map(s => `<li><a href="${s.url}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${s.date}</li>`).join('')}</ul>
+<h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
+}
+const show = t => { state.tab = TABS[t] ? t : 'home'; draw(); scrollTo(0, 0); };
+addEventListener('hashchange', () => show(location.hash.slice(1)));
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const m = state.tab;
+  if (b.dataset.tab) { if (location.hash.slice(1) === b.dataset.tab) show(b.dataset.tab); else location.hash = b.dataset.tab; }
+  else if (b.dataset.free) { state.open.free = b.dataset.free === '1'; state.open.view = false; save(); draw(); }
+  else if (b.id === 'wb') { state.open.step--; state.open.werr = ''; save(); draw(); $('#wh').focus(); }
+  else if (b.id === 'wedit') { state.open.ctl?.abort(); state.open.view = false; draw(); }
+  else if (b.id === 'wnew') { state.open.ctl?.abort(); Object.assign(state.open, { wiz: {}, step: 0, view: false, res: null, error: '' }); save(); draw(); }
+  else if (b.id === 'wn') {
+    const s = state.open; s.werr = '';
+    if (s.step === 2 && !(s.wiz.menu || '').trim()) { s.werr = 'כתבו לפחות כמה מילים על התפריט. בלי זה אי אפשר לדעת איזה רישיון צריך.'; return draw(); }
+    if (s.step < STEPS.length - 1) { s.step++; save(); draw(); $('#wh').focus(); scrollTo(0, 0); }
+    else { s.view = true; draw(); scrollTo(0, 0); go('open', wizText(s.wiz), wizKnown(s.wiz)); }
+  }
+  else if (b.dataset.topic !== undefined) { state.open.res.topic = b.dataset.topic; paint('open'); $(`[data-topic="${b.dataset.topic}"]`)?.focus(); }
+  else if (b.dataset.q) ask(b.dataset.q);
+  else if (b.id === 'go') go(m);
+  else if (b.id === 'stop') state[m].ctl?.abort();
+  else if (b.id === 'runall') runAll();
+  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.id === 'copyt') { try { await navigator.clipboard.writeText(JSON.stringify(state.tests.past[0])); b.textContent = 'הועתק'; } catch { b.textContent = 'ההעתקה נחסמה'; } }
+  else if (b.id === 'copyd' || b.id === 'copyr') {
+    const txt = b.id === 'copyd' ? $('#draft').value : state[m].res.rows.filter(r => r.s !== 'no').map(r => `${r.s === 'yes' ? 'חל' : 'לבירור'} | ${r.rule.t}: ${r.d} מה עושים: ${r.rule.a} (מקור: ${SOURCES[r.rule.src].name}${r.rule.pg ? ', ' + r.rule.pg : ''})`).join('\n');
+    try { await navigator.clipboard.writeText(txt); b.textContent = 'הועתק'; } catch { b.textContent = 'ההעתקה נחסמה, סמנו והעתיקו ידנית'; }
+  }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'okd') $('#copyd').disabled = !e.target.checked;
+  const D = e.target.dataset?.done; if (D) { const R = state.open.res; (R.done ??= {})[D] = e.target.checked; paint('open'); $(`[data-done="${D}"]`)?.focus(); return; }
+  if (e.target.dataset?.w && e.target.type === 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; return save(); }
+  const k = e.target.dataset?.f; if (!k) return;
+  const res = state[state.tab].res, v = e.target.value;
+  res.profile[k] = v === '' ? null : FIELDS[k][1] === 'num' ? Math.max(0, Number(v)) : v === '1';
+  (res.manual ??= {})[k] = true; finish(res); paint(state.tab); $('#f-' + k)?.focus();
+});
+document.addEventListener('input', e => {
+  if (e.target.id?.startsWith('in-')) { state[state.tab].input = e.target.value; save(); }
+  if (e.target.dataset?.w && e.target.type !== 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; save(); }
+  if (e.target.id === 'draft') state.desk.res.draft = e.target.value;
+});
+async function ask(q) {
+  const m = state.tab, res = state[m].res; q = q.trim(); if (!q || res.asking) return;
+  const past = (res.chat || []).filter(c => c.a).slice(-4), c = { q, wait: 'בודק מול הדרישות' }; (res.chat ??= []).push(c); res.asking = true; paint(m); $('#q-' + m)?.focus({ preventScroll: true });
+  try {
+    const t = await ai({ mode: 'ask', profile: res.profile, changes: res.changes ?? null, q, history: past.map(c => ({ q: c.q, a: c.a })) }), ids = [...new Set(t.match(/R\d\d/g) || [])].filter(i => RULES.some(r => r.id === i));
+    // אין מקור תקין: לא מציגים את התשובה
+    if (!ids.length || isBanned(t)) c.html = '<p>אין לי מקור לזה. כדאי לשאול את אגף רישוי עסקים, 03-7244600.</p>';
+    else { c.a = clean(t); c.html = `<p>${esc(c.a)}</p><p class="src">על סמך: ${ids.map(i => { const r = RULES.find(x => x.id === i); return esc(r.t) + ' (' + srcLine(r) + ')'; }).join(' · ')}</p>`; }
+  } catch (x) { c.html = `<p>${esc(errText(x))}</p>`; }
+  res.asking = false; paint(m);
+}
+document.addEventListener('submit', e => { e.preventDefault(); const i = $('input', e.target); ask(i.value); });
+show(location.hash.slice(1));
+}
