@@ -105,7 +105,7 @@ ${factsHTML(res)}${guardLine(res.log)}`;
     const dn = ch.filter(r => res.done?.[r.id]).length, stay = Y.filter(r => !r.changed);
     return `${flags}<p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : `${r21.s === 'yes' ? 'נדרשת בקשה חדשה לרישיון' : 'השינוי דורש היתר או בירור'}, ${must.length} דרישות השתנו`}, ועוד ${ch.length - must.length} לבירור</p><p>${esc(res.summary)}</p>
 <h3 class="grp">המשימות שלכם</h3><p style="margin:0">טופלו ${dn} מתוך ${ch.length}</p><div class="prog"><i style="width:${ch.length ? dn / ch.length * 100 : 0}%"></i></div>
-${Object.entries({ 1: res.newFood ? STAGES[1] : 'לפני שמתחילים בשינוי', 2: STAGES[2], 3: res.newFood ? STAGES[3] : 'לפני שפועלים לפי השינוי' }).map(([n, t]) => { const g = ch.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
+${Object.entries({ 1: res.newFood ? 'לפני שמשקיעים כסף בנכס' : 'לפני שמתחילים בשינוי', 2: STAGES[2], 3: res.newFood ? STAGES[3] : 'לפני שפועלים לפי השינוי' }).map(([n, t]) => { const g = ch.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
 ${qs}${stay.length ? `<details><summary>דרישות שממשיכות לחול (${stay.length})</summary>${stay.map(r => reqHTML(r, res)).join('')}</details>` : ''}${askBox}${factsHTML(res)}${guardLine(res.log)}`;
   }
   const all = [...Y, ...A], T = res.topic, vis = all.filter(r => !T || r.rule.c === T), dn = all.filter(r => res.done?.[r.id]).length;
