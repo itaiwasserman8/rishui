@@ -31,13 +31,13 @@ function readFiles(b: any): { mimeType: string; data: string }[] | null {
   return ok ? b.files.map((f: any) => ({ mimeType: f.mime, data: f.data })) : null;
 }
 
-// הגנה על המכסה החינמית: עד 20 פניות בדקה לכל כתובת
+// הגנה על המכסה החינמית: עד 60 פניות בדקה לכל כתובת (כיתה שלמה יוצאת מאותה רשת)
 const hits = new Map<string, number[]>();
 const limited = (ip: string) => {
   const now = Date.now(), list = (hits.get(ip) || []).filter(t => now - t < 60_000);
   list.push(now); hits.set(ip, list);
   if (hits.size > 5000) hits.clear();
-  return list.length > 20;
+  return list.length > 60;
 };
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v : '').slice(0, max);
 
