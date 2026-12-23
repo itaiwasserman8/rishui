@@ -139,6 +139,11 @@ function finish(res) {
     d.t = DOCS[i].tt?.(res.profile) ?? DOCS[i].t;
     if (d.s === 'missing' && !res.files) d.note = 'לא הוזכר שצורף.';
   });
+  if (res.docs) {
+    // גם הסיכום נגזר מהטבלה, כדי שלא יסתור אותה
+    const pick = s => res.docs.filter(d => d.need === 'yes' && d.s === s).map(d => d.t);
+    res.summary = [['present', 'צורף'], ['defect', 'לא תקין'], ['missing', 'חסר'], ['unclear', 'לא ברור']].filter(([s]) => pick(s).length).map(([s, l]) => `${l}: ${pick(s).join(', ')}.`).join(' ');
+  }
   if (res.docs && !res.edited) res.draft = writeDraft(res);
 }
 if (typeof module !== 'undefined') module.exports = { process, finish, parseJSON, isBanned };
