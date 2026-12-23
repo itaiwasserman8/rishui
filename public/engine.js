@@ -60,7 +60,10 @@ function process(mode, raw, input, known = {}, fileNames = []) {
   if (known && Object.keys(known).length) log.dropped = log.dropped.filter(l => !Object.keys(known).some(k => FIELDS[k][0] === l));
   if (mode === 'change') {
     res.before = cleanProfile(raw.before, Object.fromEntries(Object.keys(FIELDS).map(k => [k, raw.evidence?.['before.' + k] || raw.evidence?.['before_' + k] || raw.evidence?.[k]])), input, { dropped: [] });
-    res.changes = list(raw.changes);
+    res.changes = list(raw.changes).filter(c => c !== 'use');
+    // הנכס לא היה בית אוכל: אין למה להשוות, וכל הדרישות חדשות
+    res.newFood = raw.before_food === false && !!norm(raw.before_quote) && norm(input).includes(norm(raw.before_quote));
+    if (res.newFood) res.changes.unshift('use');
   }
   if (mode === 'desk') {
     const got = Object.fromEntries((Array.isArray(raw.docs) ? raw.docs : []).map(d => [d.id, d])), src = norm(input);
@@ -128,7 +131,7 @@ function finish(res) {
   res.rows = evalRules(res.profile, res.changes);
   if (res.mode === 'change') {
     const b = evalRules(res.before, null);
-    res.rows.forEach((r, i) => { r.changed = r.id === 'R21' || r.s !== 'no' && (r.s !== b[i].s || r.d !== b[i].d); });
+    res.rows.forEach((r, i) => { r.changed = res.newFood ? r.s !== 'no' : r.id === 'R21' || r.s !== 'no' && (r.s !== b[i].s || r.d !== b[i].d); });
   }
   if (res.docs) res.docs.forEach((d, i) => {
     const need = DOCS[i].f(res.profile);

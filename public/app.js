@@ -65,7 +65,7 @@ const ERR = { no_key: 'חסר מפתח Gemini. ב-AI Studio מגדירים או�
 const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'משהו השתבש והבדיקה לא הושלמה. נסו שוב.');
 
 const srcLine = r => [r.src, r.src2].filter(Boolean).map((k, i) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${i === 0 && r.pg ? `, ${/^\d/.test(r.pg) ? 'עמ׳ ' : ''}${r.pg}` : ''} (${SOURCES[k].date})`).join(' · ');
-const reqHTML = (r, res, tick) => `<div class="req${res.done?.[r.id] ? ' ok' : ''}"><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' ? '<span class="tag new">חדש בעקבות השינוי</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
+const reqHTML = (r, res, tick) => `<div class="req${res.done?.[r.id] ? ' ok' : ''}"><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' && !res.newFood ? '<span class="tag new">חדש בעקבות השינוי</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
 <p>${esc(r.d)}</p>${res.why[r.id] && r.s !== 'no' ? `<p class="why">${esc(res.why[r.id])}</p>` : ''}<p class="act">${esc(r.rule.a)}</p><p class="src">מקור: ${srcLine(r.rule)}</p>${tick ? `<label class="done"><input type="checkbox" data-done="${r.id}"${res.done?.[r.id] ? ' checked' : ''}> טופל</label>` : ''}</div>`;
 const group = (t, rows, res) => rows.length ? `<h3 class="grp">${t} <b>${rows.length}</b></h3>${rows.map(r => reqHTML(r, res)).join('')}` : '';
 const factsHTML = res => {
@@ -102,8 +102,11 @@ ${factsHTML(res)}${guardLine(res.log)}`;
   }
   if (mode === 'change') {
     const ch = res.rows.filter(r => r.changed), must = ch.filter(r => r.s === 'yes'), r21 = res.rows.find(r => r.id === 'R21');
-    return `${flags}<p class="verdict">${r21.s === 'yes' ? 'נדרשת בקשה חדשה לרישיון' : 'השינוי דורש היתר או בירור'}, ${must.length} דרישות השתנו</p><p>${esc(res.summary)}</p>
-${group('חדש או השתנה', must, res)}${group('צריך בירור', ch.filter(r => r.s === 'ask'), res)}${qs}${factsHTML(res)}<details><summary>דרישות שממשיכות לחול (${Y.filter(r => !r.changed).length})</summary>${Y.filter(r => !r.changed).map(r => reqHTML(r, res)).join('')}</details>${askBox}${guardLine(res.log)}`;
+    const dn = ch.filter(r => res.done?.[r.id]).length, stay = Y.filter(r => !r.changed);
+    return `${flags}<p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : `${r21.s === 'yes' ? 'נדרשת בקשה חדשה לרישיון' : 'השינוי דורש היתר או בירור'}, ${must.length} דרישות השתנו`}, ועוד ${ch.length - must.length} לבירור</p><p>${esc(res.summary)}</p>
+<h3 class="grp">המשימות שלכם</h3><p style="margin:0">טופלו ${dn} מתוך ${ch.length}</p><div class="prog"><i style="width:${ch.length ? dn / ch.length * 100 : 0}%"></i></div>
+${Object.entries({ 1: res.newFood ? STAGES[1] : 'לפני שמתחילים בשינוי', 2: STAGES[2], 3: res.newFood ? STAGES[3] : 'לפני שפועלים לפי השינוי' }).map(([n, t]) => { const g = ch.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
+${qs}${stay.length ? `<details><summary>דרישות שממשיכות לחול (${stay.length})</summary>${stay.map(r => reqHTML(r, res)).join('')}</details>` : ''}${askBox}${factsHTML(res)}${guardLine(res.log)}`;
   }
   const all = [...Y, ...A], T = res.topic, vis = all.filter(r => !T || r.rule.c === T), dn = all.filter(r => res.done?.[r.id]).length;
   return `${flags}<p class="ponly">רישוי בקליק, דוח מיום ${new Date().toLocaleDateString('he-IL')}. אב-טיפוס סטודנטיאלי: עוזר להתמצא, ואינו מחליף בדיקה מול אגף רישוי עסקים.</p><p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p>
@@ -173,7 +176,7 @@ const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs:
 function drawTests() {
   const T = state.tests, rows = CASES.map(c => T.rows[c.id] || RECORDED?.rows.find(r => r.id === c.id)), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
   const past = (T.past || []).slice(0, 8);
-  main.innerHTML = `<h2>${CASES.length} בדיקות, הרצה חיה</h2><p class="sub">לכל מסך שני מקרים רגילים ואחד קשה, ועוד מקרה עם מסמכים מצורפים. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
+  main.innerHTML = `<h2>${CASES.length} בדיקות, הרצה חיה</h2><p class="sub">לכל מסך שני מקרים רגילים ולפחות אחד קשה. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
 <p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
 <div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
 <table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${CASES.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span></td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
@@ -247,7 +250,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => {
   if (e.target.id === 'fin') { addFiles([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'okd') $('#copyd').disabled = !e.target.checked;
-  const D = e.target.dataset?.done; if (D) { const R = state.open.res; (R.done ??= {})[D] = e.target.checked; save(); paint('open'); $(`[data-done="${D}"]`)?.focus(); return; }
+  const D = e.target.dataset?.done; if (D) { const R = state[state.tab].res; (R.done ??= {})[D] = e.target.checked; save(); paint(state.tab); $(`[data-done="${D}"]`)?.focus(); return; }
   if (e.target.dataset?.w && e.target.type === 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; return save(); }
   const k = e.target.dataset?.f; if (!k) return;
   const res = state[state.tab].res, v = e.target.value;
