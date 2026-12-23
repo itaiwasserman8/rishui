@@ -26,9 +26,12 @@ async function ai(body, onText, signal) {
   return text + dec.decode();
 }
 async function run(mode, input, onText, signal, known) {
-  const text = await ai({ mode, input }, onText, signal);
-  let raw; try { raw = parseJSON(text); } catch { throw { code: 'bad_json' }; }
-  return process(mode, raw, input, known);
+  for (let n = 0; ; n++) {
+    const text = await ai({ mode, input }, onText, signal);
+    let raw; try { raw = parseJSON(text); } catch { console.error('bad json', text.length, text.slice(-120)); if (n) throw { code: 'bad_json' }; continue; }
+    const res = process(mode, raw, input, known); if (n) res.log.retried = true;
+    return res;
+  }
 }
 const ERR = { no_key: 'חסר מפתח Gemini. ב-AI Studio מגדירים אותו ב-Settings, תחת Secrets, בשם GEMINI_API_KEY.', rate_limited: 'יש כרגע עומס. נסו שוב בעוד דקה.', bad_json: 'התשובה חזרה בצורה לא תקינה ולכן לא הוצגה. נסו שוב.', stop: 'הבדיקה נעצרה.' };
 const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'משהו השתבש והבדיקה לא הושלמה. נסו שוב.');
@@ -50,6 +53,7 @@ function guardLine(l) {
   const p = [];
   if (l.dropped.length) p.push(`נמחקו ${l.dropped.length} קביעות בלי ציטוט תואם (${l.dropped.map(esc).join(', ')})`);
   if (l.added.length) p.push(`הקוד השלים ${l.added.length} פריטים שה-AI לא הסביר (${l.added.map(esc).join(', ')})`);
+  if (l.retried) p.push('התשובה הראשונה חזרה פגומה, והבדיקה רצה שוב');
   if (l.conflict.length) p.push(`הוסר הסבר שסתר את הבדיקה (${l.conflict.map(esc).join(', ')})`);
   if (l.extra.length) p.push(`הטיוטה מזכירה מסמך שלא נדרש כאן: ${l.extra.map(esc).join(', ')}. מחקו לפני שליחה`);
   if (l.unknown.length) p.push(`נמחקו ${l.unknown.length} דרישות בלי מקור`);

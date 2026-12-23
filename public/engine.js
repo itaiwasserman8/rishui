@@ -1,9 +1,23 @@
 // שכבת הבקרה: מקבלת את מה שה-AI הבין, ובודקת אותו בקוד. דטרמיניסטי, בלי AI.
 const norm = s => String(s ?? '').replace(/[״”“"׳’'`]/g, '').replace(/[\s,.;:()\-–]+/g, ' ').trim();
+// מירכאות בתוך טקסט (מ"ר, חו"ל) שוברות JSON. מירכה סוגרת מחרוזת רק אם אחריה בא , : } או ]
+function repairJSON(s) {
+  let out = '', inside = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inside && c === '\\') { out += c + (s[++i] ?? ''); continue; }
+    if (inside && c === '\n') { out += '\\n'; continue; }
+    if (c !== '"') { out += c; continue; }
+    if (!inside) { inside = true; out += c; continue; }
+    if (/^\s*(?:[}\]:]|,\s*(?:["{[\]}]|-?\d|true|false|null)|$)/.test(s.slice(i + 1, i + 60))) { inside = false; out += c; } else out += '\\"';
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
 function parseJSON(text) {
   const a = text.indexOf('{'), b = text.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('no json');
-  return JSON.parse(text.slice(a, b + 1));
+  const raw = text.slice(a, b + 1);
+  try { return JSON.parse(raw); } catch { return JSON.parse(repairJSON(raw)); }
 }
 const NUMWORD = /(שני|שתי|שלוש|ארבע|חמש|חמיש|שש|שיש|שבע|שמונ|תשע|עשר|מאה|מאתיים)/;
 // עובדה בלי ציטוט שנמצא בטקסט המקורי נמחקת
