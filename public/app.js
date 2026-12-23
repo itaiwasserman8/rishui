@@ -24,9 +24,7 @@ async function ai(body, onText, signal) {
   const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok) throw { code: (await res.json().catch(() => ({}))).code };
   state.model = res.headers.get('X-Model') || '';
-  const reader = res.body.getReader(), dec = new TextDecoder(); let text = '';
-  for (;;) { const { done, value } = await reader.read(); if (done) break; text += dec.decode(value, { stream: true }); onText?.({ text }); }
-  return text + dec.decode();
+  return res.text();
 }
 // תמונות מוקטנות לפני שליחה, כדי לחסוך זמן ומכסה
 const MAX_FILES = 6;
@@ -160,13 +158,14 @@ async function go(m, text, known) {
   const s = state[m], input = text ?? $('#in-' + m).value.trim();
   if (input.length < 12) { s.error = 'כתבו לפחות משפט אחד, או בחרו דוגמה.'; s.res = null; return paint(m); }
   Object.assign(s, { input: text ? s.input : input, busy: true, error: '', res: null, prog: '', ctl: new AbortController() }); save(); paint(m);
+  const t0 = Date.now(), tick = setInterval(() => {
+    const n = Math.round((Date.now() - t0) / 1000); s.prog = `${n} שניות. בדרך כלל לוקח עד 15${n > 20 ? ', וכרגע יש עומס' : ''}.`;
+    const p = $('#prog'); if (p && state.tab === m) p.textContent = s.prog;
+  }, 1000);
   try {
-    s.res = await run(m, input, ({ text }) => {
-      s.prog = /"(why|docs)"/.test(text) ? `בודק: ${new Set(text.match(/"[RD]\d+"/g) || []).size} פריטים עד עכשיו` : /"evidence"/.test(text) ? 'מצמיד ציטוט לכל עובדה' : 'מחלץ עובדות מהטקסט';
-      const p = $('#prog'); if (p && state.tab === m) p.textContent = s.prog;
-    }, s.ctl.signal, known, m === 'desk' ? s.files : []);
+    s.res = await run(m, input, null, s.ctl.signal, known, m === 'desk' ? s.files : []);
   } catch (e) { s.error = errText(e); }
-  s.busy = false; save(); paint(m);
+  clearInterval(tick); s.busy = false; save(); paint(m);
 }
 const pack = r => r && JSON.stringify({ ...r, rows: undefined, asking: false });
 const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res } = state[k]; return [k, { input, wiz, step, free, view: view && !!res, res: pack(res) }]; })) })); } catch {} };

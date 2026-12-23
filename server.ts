@@ -9,15 +9,15 @@ import { GoogleGenAI } from '@google/genai';
 const PORT = 3000;
 // לפי הסדר: המודל עם המכסה החינמית הגדולה קודם, והבאים אחריו לגיבוי כשהוא עמוס או לא עונה
 const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.8-flash').split(',');
-const FIRST_WORD_MS = 25_000;
+const TIMEOUT_MS = 30_000;
 const PUBLIC = path.join(process.cwd(), 'public');
 
 // אותם קבצים שרצים בדפדפן: בסיס הידע, הגדרת התפקיד והבקרה
 const shared: any = vm.createContext({});
 vm.runInContext(
   ['kb.js', 'prompt.js', 'engine.js'].map(f => fs.readFileSync(path.join(PUBLIC, f), 'utf8')).join('\n') +
-  '\nthis.api = { buildPrompt, buildAsk, evalRules, FIELDS };', shared);
-const { buildPrompt, buildAsk, evalRules, FIELDS } = shared.api;
+  '\nthis.api = { buildPrompt, buildAsk, evalRules, FIELDS, parseJSON };', shared);
+const { buildPrompt, buildAsk, evalRules, FIELDS, parseJSON } = shared.api;
 
 const app = express();
 app.set('trust proxy', 1);
@@ -69,27 +69,22 @@ app.post('/api/ai', async (req, res) => {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
   let quota = 0;
   for (const model of MODELS) {
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), FIRST_WORD_MS);
+    if (res.destroyed) return; // המשתמש עצר
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
     try {
-      const stream = await ai.models.generateContentStream({
+      const out = await ai.models.generateContent({
         model, contents: [{ role: 'user', parts: [{ text: prompt }, ...files.flatMap((f, i) => [{ text: `קובץ ${i + 1}:` }, { inlineData: f }])] }],
         config: { abortSignal: stop.signal, ...(req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }) }
       });
-      for await (const part of stream) {
-        if (!part.text) continue;
-        clearTimeout(timer);
-        if (!res.headersSent) { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('X-Model', model); }
-        res.write(part.text);
-      }
-      clearTimeout(timer);
-      if (res.headersSent) return void res.end();
-      throw new Error('empty answer');
+      const text = out.text || '', end = out.candidates?.[0]?.finishReason;
+      // תשובה קטועה או לא תקינה לא יוצאת מכאן: עוברים למודל הבא
+      if (!text || (end && end !== 'STOP')) throw new Error(`incomplete answer (${end})`);
+      if (req.body.mode !== 'ask') parseJSON(text);
+      return void res.setHeader('X-Model', model).type('text/plain; charset=utf-8').send(text);
     } catch (e: any) {
-      clearTimeout(timer);
-      console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status, String(e?.message).slice(0, 160));
-      if (res.headersSent) return void res.destroy(); // התשובה כבר התחילה: הדפדפן יציג שגיאה ולא חצי דוח
+      console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status || '', String(e?.message).slice(0, 160));
       if (e?.status === 429) quota++;
-    }
+    } finally { clearTimeout(timer); }
   }
   res.status(quota === MODELS.length ? 429 : 502).json({ code: quota === MODELS.length ? 'rate_limited' : 'upstream' });
 });
