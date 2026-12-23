@@ -85,8 +85,6 @@ function guardLine(l) {
   if (l.added.length) p.push(`הקוד השלים ${l.added.length} פריטים שה-AI לא הסביר (${l.added.map(esc).join(', ')})`);
   if (l.retried) p.push('התשובה הראשונה חזרה פגומה, והבדיקה רצה שוב');
   if (l.conflict.length) p.push(`הוסר הסבר שסתר את הבדיקה (${l.conflict.map(esc).join(', ')})`);
-  if (l.extra.length) p.push(`הטיוטה מזכירה מסמך שלא נדרש כאן: ${l.extra.map(esc).join(', ')}. מחקו לפני שליחה`);
-  if (l.undrafted) p.push('הטיוטה לא מזכירה את הפער בין הקובץ לפנייה. הוסיפו לפני שליחה');
   if (l.unknown.length) p.push(`נמחקו ${l.unknown.length} דרישות בלי מקור`);
   if (l.blocked) p.push('נחסם ניסוח שמבטיח אישור או פטור');
   return `<p class="guard"><b>בקרה:</b> ${p.join('. ') || 'כל העובדות נמצאו בטקסט, וכל הדרישות קושרו למקור'}.</p>`;
@@ -261,7 +259,7 @@ for (const t of ['dragover', 'drop']) document.addEventListener(t, e => { const 
 document.addEventListener('input', e => {
   if (e.target.id?.startsWith('in-')) { state[state.tab].input = e.target.value; save(); }
   if (e.target.dataset?.w && e.target.type !== 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; save(); }
-  if (e.target.id === 'draft') state.desk.res.draft = e.target.value;
+  if (e.target.id === 'draft') { state.desk.res.draft = e.target.value; state.desk.res.edited = true; save(); }
 });
 async function ask(q) {
   const m = state.tab, res = state[m].res; q = q.trim(); if (!q || res.asking) return;

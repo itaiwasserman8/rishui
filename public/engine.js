@@ -49,7 +49,7 @@ const HEDGE = /(לא נאמר|לא ידוע|אי אפשר לקבוע|לא נית
 const clean = t => String(t || '').replace(/\s*[([](?:R|D)\d+(?:\s*,\s*(?:R|D)\d+)*[)\]]/g, '').replace(/<\/?\w+>/g, '').trim();
 const SIGNED_DOCS = ['D1', 'D4', 'D7', 'D8', 'D9'];
 function process(mode, raw, input, known = {}, fileNames = []) {
-  const log = { dropped: [], added: [], unknown: [], conflict: [], extra: [], undrafted: false, blocked: false };
+  const log = { dropped: [], added: [], unknown: [], conflict: [], extra: [], blocked: false };
   const list = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
   const res = { mode, scope: raw.scope === 'out' ? 'out' : 'in', scope_reason: String(raw.scope_reason || ''), summary: clean(raw.summary), questions: list(raw.questions).map(clean).slice(0, 5), flags: list(raw.flags).map(clean), why: {}, log };
   if (isBanned(res.summary)) { res.summary = ''; log.blocked = true; }
@@ -72,8 +72,8 @@ function process(mode, raw, input, known = {}, fileNames = []) {
       return { id: d.id, t: d.t, s, note: clean(g?.note), quote: s === 'missing' ? '' : String(g?.quote || '') };
     });
     if (fileNames.length) checkFiles(res, raw, fileNames);
-    res.draft = clean(raw.draft);
-    if (isBanned(res.draft)) { res.draft = ''; log.blocked = true; }
+    res.letter = clean(raw.draft);
+    if (isBanned(res.letter)) { res.letter = ''; log.blocked = true; }
   } else {
     const known = new Set(RULES.map(r => r.id));
     for (const [id, w] of Object.entries(raw.why || {})) {
@@ -84,8 +84,6 @@ function process(mode, raw, input, known = {}, fileNames = []) {
   }
   finish(res);
   if (mode !== 'desk') for (const r of res.rows) if (r.s === 'yes' && HEDGE.test(res.why[r.id] || '')) { log.conflict.push(r.rule.t); delete res.why[r.id]; }
-  if (res.draft && res.mismatch?.length) log.undrafted = !res.mismatch.every(m => res.draft.includes(String(m.inFile)));
-  if (res.draft) log.extra = DOCS.filter((d, i) => res.docs[i].need === 'no' && d.kw.test(res.draft)).map(d => d.t);
   if (mode !== 'desk') for (const r of res.rows) if (r.s === 'yes' && !res.why[r.id] && !log.conflict.includes(r.rule.t)) log.added.push(r.rule.t);
   return res;
 }
@@ -103,12 +101,27 @@ function checkFiles(res, raw, names) {
       const f = own.find(x => x.signed) || own[0], sign = SIGNED_DOCS.includes(d.id);
       d.s = sign && f.signed === false ? 'defect' : sign && f.signed === null ? 'unclear' : 'present';
       d.file = f.name; d.quote = ''; d.note = (sign ? { true: 'רואים חתימה. ', false: 'אין חתימה. ', null: 'לא ברור אם יש חתימה. ' }[f.signed] : '') + f.note;
-    } else if (said) { d.s = 'missing'; d.note = 'בפנייה כתוב שצורף, אבל אין קובץ כזה.'; }
-    else { d.s = 'missing'; d.quote = ''; d.note ||= 'לא צורף קובץ.'; }
+    } else { d.s = 'missing'; d.quote = said ? d.quote : ''; d.note = said ? 'בפנייה כתוב שצורף, אבל אין קובץ כזה.' : 'לא צורף קובץ.'; }
   }
   res.mismatch = [];
   for (const [k, label] of [['area_m2', 'מ״ר'], ['seats', 'מקומות']]) for (const f of res.files)
     if (f[k] !== null && res.profile[k] !== null && f[k] !== res.profile[k]) res.mismatch.push({ file: f.name, title: f.title, inFile: f[k], inMail: res.profile[k], label });
+}
+// רשימת החוסרים בטיוטה נכתבת בקוד, כדי שתתאים תמיד לטבלה. ה-AI כותב רק פתיחה וסיום
+function writeDraft(res) {
+  if (!res.letter) return '';
+  const need = res.docs.filter(d => d.need === 'yes'), items = [];
+  for (const d of need) {
+    if (d.s === 'defect') items.push(`${d.t}: המסמך שהתקבל ${/לא חתומ|אין חתימה|חתימה/.test(d.note + d.quote) ? 'אינו חתום. נא לשלוח גרסה חתומה' : 'אינו שלם. נא לשלוח גרסה מתוקנת'}.`);
+    if (d.s === 'missing') items.push(`${d.t}: לא התקבל. נא לצרף.`);
+    if (d.s === 'unclear') items.push(`${d.t}: לא הצלחנו לוודא שהמסמך תקין. נא לשלוח שוב, קריא ומלא.`);
+  }
+  for (const m of res.mismatch || []) items.push(`${m.label === 'מ״ר' ? 'שטח העסק' : 'מספר המקומות'}: בפנייה כתוב ${m.inMail}, ובמסמך ״${m.title}״ כתוב ${m.inFile}. נא להבהיר מה נכון.`);
+  if (res.docs.some(d => d.id === 'D6' && d.need === 'ask')) items.push('אם העסק רשום כחברה: תעודת התאגדות ומינוי מנהלים.');
+  const list = items.length ? 'כדי שנוכל להמשיך, חסרים הפרטים הבאים:\n' + items.map((x, i) => `${i + 1}. ${x}`).join('\n') : 'המסמכים הנדרשים התקבלו, והם עוברים לבדיקה של עובדת המחלקה. זה עדיין לא אישור.';
+  if (res.letter.includes('[רשימה]')) return res.letter.replace(/\s*\[רשימה\]\s*/, `\n\n${list}\n\n`);
+  const cut = res.letter.lastIndexOf('אגף רישוי עסקים');
+  return cut > 0 ? `${res.letter.slice(0, cut).trim()}\n\n${list}\n\n${res.letter.slice(cut)}` : `${res.letter}\n\n${list}`;
 }
 // נקרא שוב כשהמשתמש מתקן עובדה ידנית
 function finish(res) {
@@ -120,6 +133,9 @@ function finish(res) {
   if (res.docs) res.docs.forEach((d, i) => {
     const need = DOCS[i].f(res.profile);
     d.need = need === false ? 'no' : need === true ? 'yes' : 'ask';
+    d.t = DOCS[i].tt?.(res.profile) ?? DOCS[i].t;
+    if (d.s === 'missing' && !res.files) d.note = 'לא הוזכר שצורף.';
   });
+  if (res.docs && !res.edited) res.draft = writeDraft(res);
 }
 if (typeof module !== 'undefined') module.exports = { process, finish, parseJSON, isBanned };
