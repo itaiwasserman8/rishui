@@ -9,4 +9,4 @@ const STEPS = [
   { t: 'מי הבעלים ומה המצב?', q: [{ k: 'company', l: 'העסק רשום כחברה בע״מ?' }, { k: 'operating_unlicensed', l: 'המקום כבר פועל בלי רישיון?', h: 'משפיע על המסלול שפתוח בפניכם' }] }
 ];
 const wizText = w => STEPS.flatMap(s => s.q).filter(q => w[q.k] !== undefined && w[q.k] !== '').map(q => `${q.l} ${q.type ? w[q.k] : w[q.k] === '1' ? 'כן' : 'לא'}.`).join('\n') + '\nהעסק בתל אביב-יפו.';
-const wizKnown = w => Object.fromEntries(STEPS.flatMap(s => s.q).filter(q => FIELDS[q.k]).map(q => [q.k, w[q.k] === undefined || w[q.k] === '' ? null : q.type === 'number' ? Math.max(0, Number(w[q.k])) : w[q.k] === '1']));
+const wizKnown = w => Object.fromEntries(STEPS.flatMap(s => s.q).filter(q => FIELDS[q.k]).map(q => [q.k, w[q.k] === undefined || w[q.k] === '' ? null : q.type === 'number' ? numError(q.k, w[q.k]) ? null : Number(w[q.k]) : w[q.k] === '1']));

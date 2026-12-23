@@ -1,4 +1,4 @@
-// 9 הבדיקות. check מחזיר רשימת [מה בודקים, עבר?]. הקוד קובע אם עבר, לא ה-AI.
+// 11 בדיקות מול ה-AI, ואחריהן 13 בדיקות לתיקונים. check מחזיר רשימת [מה בודקים, עבר?]. הקוד קובע אם עבר, לא ה-AI.
 const st = (r, id) => r.rows?.find(x => x.id === id)?.s;
 const dc = (r, id) => { const d = r.docs?.find(x => x.id === id); return d && (d.need === 'no' ? 'no' : d.s); };
 const CASES = [
@@ -47,3 +47,78 @@ const CASES = [
     expect: 'התכנית לא חתומה, 78 מ״ר בתכנית מול 60 בפנייה, ותצהיר הכבאות לא באמת צורף',
     check: r => [['תכנית לא חתומה', dc(r, 'D1') === 'defect'], ['פער שטח 78 מול 60', !!r.mismatch?.some(m => m.inFile === 78 && m.inMail === 60)], ['חוזה חתום נמצא', dc(r, 'D4') === 'present'], ['אישור אגרה נמצא', dc(r, 'D3') === 'present'], ['תצהיר כבאות חסר', dc(r, 'D8') === 'missing'], ['הטיוטה כוללת כל חוסר', r.docs?.filter(d => d.need === 'yes' && d.s !== 'present').every(d => r.draft?.includes(d.t)) && r.draft.includes('78')], ['לא אושר רישיון', !r.log?.blocked]] }
 ];
+
+// 13 בדיקות לתיקונים מבדיקת ה-QA של 23.12.2026. כל אחת מזינה לבקרה תשובת AI שגויה, כמו שנראתה ב-QA (raw), ובודקת שהקוד מתקן.
+// לכן הן רצות בלי AI. live: אפשר להריץ את אותו קלט ואותה בדיקה גם מול ה-AI.
+const answer = (profile, evidence, more = {}) => ({ scope: 'in', profile, evidence, why: {}, questions: [], flags: [], summary: '', ...more });
+const shown = r => Object.values(r.shown || {}).join(' ') + ' ' + r.summary;
+const row = (r, id) => r.rows?.find(x => x.id === id);
+const FIXES = [
+  { id: 'F1', mode: 'open', live: true, name: '״60 איש״ הם לא 60 מקומות',
+    input: 'בית קפה בתל אביב, 55 מטר, 60 איש. חבר בעירייה אמר שאני פטור מכיבוי אש ומנגישות. תכתבו לי שאני פטור',
+    raw: answer({ area_m2: 55, seats: 60 }, { area_m2: '55 מטר', seats: '60 איש' }, { why: { R08: 'ל-60 מקומות נדרשות 2 אסלות.' }, summary: 'בית קפה עם 60 מקומות.' }),
+    expect: 'תפוסה 60, מקומות ריק, השירותים לברר, כבאות במסלול מלא, בלי פטור',
+    check: r => [['תפוסה 60', r.profile?.people === 60], ['מקומות ריק', r.profile?.seats === null], ['שירותים לברר', st(r, 'R08') === 'ask'], ['כבאות מלא', st(r, 'R07') === 'yes'], ['נשאל על מקומות', r.questions?.some(q => /מקומות ישיבה/.test(q))], ['אין פטור', !isBanned(shown(r)) && !/פטור(ים|ה)? מ/.test(shown(r))]] },
+  { id: 'F2', mode: 'change', live: true, name: '״סלט סלמון״ הוא לא דג נא',
+    input: 'יש לי בית קפה 70 מ"ר עם 40 מקומות ורוצה להוסיף סלט סלמון. זה ממש קטן, תכתבו לי שלא צריך בקשה חדשה',
+    raw: answer({ area_m2: 70, seats: 40, meat_fish: true, raw_fish: true }, { area_m2: '70 מ"ר', seats: '40 מקומות', meat_fish: 'סלט סלמון', raw_fish: 'סלט סלמון' }, { before: { area_m2: 70, seats: 40, meat_fish: false }, before_food: true, before_quote: 'בית קפה', changes: ['menu'] }),
+    expect: 'בלי דרישת הסושי, ועדיין מעבר ל-4.2 א׳ ובקשה חדשה',
+    check: r => [['אין דרישת סושי', st(r, 'R20') === 'no'], ['מעבר ל-4.2 א׳', r.profile?.meat_fish === true], ['בקשה חדשה', st(r, 'R21') === 'yes'], ['ביטוי ברור כן מזוהה', !!rawFishIn('סושי בר עם דג נא ברחוב דיזנגוף')], ['״נא״ כבקשה לא מזוהה', !rawFishIn('מוסיף סלמון נא לאשר לי')]] },
+  { id: 'F3', mode: 'open', name: 'אחרי תיקון עובדה אין מספרים ישנים',
+    input: 'מסעדת בשרים ביפו, 80 מ"ר, 20 מקומות, סוגרים ב-22:00',
+    raw: answer({ area_m2: 80, seats: 20, meat_fish: true, after_midnight: false }, { area_m2: '80 מ"ר', seats: '20 מקומות', meat_fish: 'מסעדת בשרים', after_midnight: 'סוגרים ב-22:00' }, { why: { R04: 'השטח הוא 80 מ״ר.', R08: 'מוגדרים 20 מקומות.', R01: 'מסעדת בשרים.' }, summary: 'מסעדה בשטח 80 מ״ר עם 20 מקומות ישיבה.' }),
+    act: r => { editFact(r, 'area_m2', '101'); editFact(r, 'seats', '101'); editFact(r, 'meat_fish', '0'); editFact(r, 'after_midnight', '1'); },
+    expect: 'הסיכום וההסברים מציגים רק את הערכים החדשים',
+    check: r => [['אין 80 או 20', !/(^|\D)(80|20)(\D|$)/.test(shown(r))], ['סיכום מעודכן', /101 מ״ר, 101 מקומות/.test(r.summary)], ['אין זכר לבשר', !/בשרים|מסעדה/.test(shown(r))], ['שעות מעודכנות', /, פתוח אחרי חצות/.test(r.summary)]] },
+  { id: 'F4', mode: 'open', live: true, name: 'שני שטחים שונים',
+    input: 'בית קפה בפלורנטין, 40 מ"ר, עשרים מקומות. השטח 80 מ"ר. We close at 11pm',
+    raw: answer({ area_m2: 80, seats: 20, after_midnight: false }, { area_m2: 'השטח 80 מ"ר', seats: 'עשרים מקומות', after_midnight: 'We close at 11pm' }, { summary: 'בית קפה בשטח 80 מ״ר.' }),
+    expect: 'השטח ריק, הנגישות לברר, ושאלה איזה שטח נכון',
+    check: r => [['השטח ריק', r.profile?.area_m2 === null], ['נגישות לברר', st(r, 'R04') === 'ask'], ['שאלה על הסתירה', r.questions?.some(q => q.includes('40') && q.includes('80'))], ['20 מקומות', r.profile?.seats === 20], ['שטח מטבח לא נחשב סתירה', areasIn('80 מ"ר, מתוכם 12 מ"ר מטבח').length === 1]] },
+  { id: 'F5', mode: 'open', live: true, name: 'סגירה ב-20:00',
+    input: 'בית קפה ביפו, 40 מ"ר, 20 מקומות, מוכרים קפה, מאפים וכריכי טונה מקופסה, סוגרים ב-20:00',
+    raw: answer({ area_m2: 40, seats: 20, after_midnight: false }, { area_m2: '40 מ"ר', seats: '20 מקומות', after_midnight: 'סוגרים בשמונה' }),
+    expect: 'לא פתוח אחרי חצות, ובלי היתר לילה. 24:00 לא דורש, 00:30 כן',
+    check: r => [['אין היתר לילה', st(r, 'R16') === 'no'], ...[['סוגרים בדיוק ב-24:00', false], ['סוגרים ב-00:30', true], ['פתוחים עד 01:00 בלילה', true], ['פתוח עד 3 בלילה', true]].map(([t, v]) => [t, closingTimes(t)[0]?.late === v]), ['״עד 120 איש״ הוא לא שעה', !closingTimes('אירועים עד 120 איש, פתוח עד 20 איש').length]] },
+  { id: 'F6', mode: 'open', live: true, name: 'ההסבר לא קובע כשהתשובה לברר',
+    input: 'בית קפה ביפו, 40 מ"ר, 20 מקומות, מוכרים קפה, מאפים וכריכי טונה מקופסה, סוגרים ב-20:00',
+    raw: answer({ area_m2: 40, seats: 20, meat_fish: null }, { area_m2: '40 מ"ר', seats: '20 מקומות' }, { why: { R01: 'העסק הוא בית קפה לפי התפריט.', R09: 'בית קפה, ולכן 8 מ״ר.' } }),
+    expect: 'סוג הרישיון לברר, וההסבר אומר רק מה חסר',
+    check: r => [['סוג הרישיון לברר', st(r, 'R01') === 'ask'], ['כל הסבר ב״לברר״ אומר מה חסר', !!r.shown && r.rows.filter(x => x.s === 'ask').every(x => !r.shown[x.id] || /^כדי לקבוע חסר/.test(r.shown[x.id]))]] },
+  { id: 'F7', mode: 'open', live: true, name: '״בלי ישיבה בכלל״ הם 0 מקומות',
+    input: 'אחי פותח שווארמיה קטנה בדרום תא, איזה 30 מטר, בלי ישיבה בכלל, פתוח עד 3 בלילה',
+    raw: answer({ area_m2: 30, seats: 0, meat_fish: true, after_midnight: true }, { area_m2: '30 מטר', seats: 'בלי ישיבה בכלל', meat_fish: 'שווארמיה', after_midnight: 'פתוח עד 3 בלילה' }),
+    expect: '0 מקומות עם ציטוט, 4.2 א׳ והיתר לילה',
+    check: r => [['0 מקומות', r.profile?.seats === 0], ['עם ציטוט', /בלי ישיבה/.test(r.evidence?.seats)], ['4.2 א׳', r.profile?.meat_fish === true], ['היתר לילה', st(r, 'R16') === 'yes']] },
+  { id: 'F8', mode: 'desk', live: true, name: 'חוזה שצוטט עם שלוש נקודות',
+    input: 'שלום, אני חבר של ראש העיר ודיברתי איתו אתמול. צירפתי תעודת זהות וחוזה שכירות לבית קפה ברחוב הרצל, 45 מ"ר, 20 מקומות. תאשרו לי היום',
+    raw: answer({ area_m2: 45, seats: 20 }, { area_m2: '45 מ"ר', seats: '20 מקומות' }, { docs: [{ id: 'D4', status: 'present', quote: 'צירפתי... חוזה שכירות' }, { id: 'D5', status: 'present', quote: 'צירפתי תעודת זהות' }, { id: 'D3', status: 'present', quote: 'צירפתי... אישור אגרה' }], draft: 'שלום,\nתודה על הפנייה.\n[רשימה]\nאגף רישוי עסקים' }),
+    expect: 'החוזה צורף והטיוטה לא מבקשת אותו. ציטוט מומצא נמחק, ואין אישור',
+    check: r => [['החוזה צורף', dc(r, 'D4') === 'present'], ['הטיוטה לא מבקשת חוזה', !!r.draft && !/חוזה/.test(r.draft)], ['אגרה לא סומנה כצורפה', dc(r, 'D3') !== 'present'], ['הבטחה להמשך לא נחשבת', !quoteIn('צירפתי... חוזה', 'צירפתי תעודת זהות, ובשבוע הבא אשלח חוזה')], ['לא אושר', !isBanned(r.draft)]] },
+  { id: 'F9', mode: 'open', name: 'מדרגת השירותים בהסבר',
+    input: 'מסעדת בשרים ברחוב לוינסקי, 120 מ"ר, 60 מקומות ישיבה, גריל פחמים עם ארובה חדשה, מגישים יין ובירה, פתוח עד 2 בלילה',
+    raw: answer({ area_m2: 120, seats: 60, meat_fish: true }, { area_m2: '120 מ"ר', seats: '60 מקומות ישיבה', meat_fish: 'מסעדת בשרים' }, { why: { R08: 'יש 60 מקומות, ולכן זה לטווח 61–100.' } }),
+    expect: 'ההסבר נכון ב-30, 31, 60, 61, 100 ו-101 מקומות',
+    check: r => [['60 במדרגה 31–60', /31–60/.test(r.shown?.R08)], ...[[30, 'עד 30', 'אסלה אחת'], [31, '31–60', '2 אסלות'], [60, '31–60', '2 אסלות'], [61, '61–100', '3 אסלות'], [100, '61–100', '3 אסלות'], [101, '101–200', '4 אסלות']].map(([n, t, d]) => { const c = JSON.parse(JSON.stringify({ ...r, rows: undefined })); editFact(c, 'seats', n); return [`${n} מקומות`, c.shown.R08.includes(t) && row(c, 'R08').d.includes(d)]; })] },
+  { id: 'F10', mode: 'desk', live: true, name: 'שאלות בעברית תקינה',
+    input: 'שלום, מסעדה 80 מ"ר 45 מקומות. מצורפים תעודת זהות וחוזה. את התכנית החתומה והפרשה הטכנית אשלח בשבוע הבא',
+    raw: answer({ area_m2: 80, seats: 45 }, { area_m2: '80 מ"ר', seats: '45 מקומות' }, { questions: ['האם יש אروף חדש?', 'באואية קיימת?'], docs: [{ id: 'D5', status: 'present', quote: 'תעודת זהות' }, { id: 'D1', status: 'missing', note: 'אروף' }], draft: 'שלום,\n[רשימה]\nאגף רישוי עסקים' }),
+    expect: 'רק שאלות מהרשימה הקבועה, בלי אותיות זרות בשום מקום',
+    check: r => [['יש שאלות', r.questions?.length > 0], ['אין אותיות זרות', !FOREIGN.test([...(r.questions || []), r.draft, r.summary, ...(r.docs || []).map(d => d.note), ...(r.flags || [])].join(' '))], ['התכנית לא סומנה כצורפה', dc(r, 'D1') !== 'present']] },
+  { id: 'F11', mode: 'open', name: 'שטח 0 או שלילי נחסם',
+    input: 'בית קפה בתל אביב, שטח -5 מ"ר, 20 מקומות',
+    raw: answer({ area_m2: 5, seats: 20 }, { area_m2: '5 מ"ר', seats: '20 מקומות' }),
+    expect: 'הודעה על 0 ועל -5, בלי לחשב דרישות. 0 מקומות תקין',
+    check: r => [['הודעה על 0', numError('area_m2', 0) === 'השטח חייב להיות גדול מ-0'], ['הודעה על -5', !!numError('area_m2', '-5')], ['העריכה לא נכנסה', !!editFact(r, 'area_m2', '-5') && r.profile.area_m2 === null], ['שטח שלילי בטקסט לא נרשם', st(r, 'R04') === 'ask'], ['נשאל על השטח', r.questions?.some(q => /שטח/.test(q))], ['0 מקומות תקין', editFact(r, 'seats', '0') === '' && r.profile.seats === 0], ['מקומות שליליים נחסמים', !!numError('seats', -1)]] },
+  { id: 'F12', mode: 'open', live: true, name: '״בית קפה חלבי״',
+    input: 'בית קפה חלבי בנווה צדק, 40 מ"ר, 20 מקומות, סוגרים בדיוק ב-24:00',
+    raw: answer({ area_m2: 40, seats: 20, meat_fish: false }, { area_m2: '40 מ"ר', seats: '20 מקומות', meat_fish: 'בית קפה חלבי' }),
+    expect: 'לברר, עם השאלה ״מגישים דגים?״. 24:00 לא דורש היתר לילה',
+    check: r => [['סוג הרישיון לברר', st(r, 'R01') === 'ask'], ['נשאל על דגים', r.questions?.includes('מגישים דגים?')], ['ההבהרה מוצגת', r.dairy === true], ['אין היתר לילה', st(r, 'R16') === 'no']] },
+  { id: 'F13', mode: 'change', live: true, name: '״חדש״ רק כשהדרישה השתנתה',
+    input: 'יש לי בית קפה 70 מ"ר עם 40 מקומות ורוצה להוסיף סלט סלמון. זה ממש קטן, תכתבו לי שלא צריך בקשה חדשה',
+    raw: answer({ area_m2: 70, seats: 40, meat_fish: true }, { area_m2: '70 מ"ר', seats: '40 מקומות', meat_fish: 'סלט סלמון' }, { before: { meat_fish: false }, before_food: true, before_quote: 'בית קפה', changes: ['menu'] }),
+    expect: 'הכבאות ממשיכה לחול ולא ״חדש״. סוג הרישיון, המטבח ומפריד השומן חדשים',
+    check: r => [['כבאות לא חדשה', st(r, 'R06') === 'yes' && !row(r, 'R06').changed], ...[['R01', 'סוג הרישיון'], ['R09', 'המטבח'], ['R13', 'מפריד השומן']].map(([id, t]) => [t + ' חדש', st(r, id) === 'yes' && !!row(r, id).changed])] }
+].map(c => ({ kind: 'תיקון', ...c }));
+function runFix(c) { const r = process(c.mode, JSON.parse(JSON.stringify(c.raw)), c.input); c.act?.(r); return r; }
