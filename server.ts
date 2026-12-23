@@ -57,7 +57,7 @@ app.post('/api/ai', async (req, res) => {
   if (!prompt) return void res.status(400).json({ code: 'bad_request' });
   if (!process.env.GEMINI_API_KEY) return void res.status(503).json({ code: 'no_key' });
   try {
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
     const stream = await ai.models.generateContentStream({
       model: MODEL, contents: prompt,
       config: req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }
