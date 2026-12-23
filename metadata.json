@@ -1,5 +1,8 @@
 {
   "name": "רישוי בקליק",
   "description": "דרישות רישוי עסק לבתי קפה ומסעדות קטנות בתל אביב-יפו: שאלון, בדיקת שינוי ודלפק רישוי, עם מקור לכל דרישה.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
