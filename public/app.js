@@ -20,6 +20,7 @@ if (state.tests.past?.[0]) state.tests.rows = Object.fromEntries(state.tests.pas
 async function ai(body, onText, signal) {
   const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok) throw { code: (await res.json().catch(() => ({}))).code };
+  state.model = res.headers.get('X-Model') || '';
   const reader = res.body.getReader(), dec = new TextDecoder(); let text = '';
   for (;;) { const { done, value } = await reader.read(); if (done) break; text += dec.decode(value, { stream: true }); onText?.({ text }); }
   return text + dec.decode();
@@ -143,7 +144,7 @@ function drawTests() {
 <p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
 <div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
 <table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${CASES.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span></td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
-${past.length ? `<h3 class="grp">הרצות קודמות</h3><ul>${past.map(p => `<li>${esc(new Date(p.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}: ${p.rows.filter(r => r.pass).length} מתוך ${p.rows.length}, גרסה ${esc(p.version)}</li>`).join('')}</ul>` : ''}`;
+${past.length ? `<h3 class="grp">הרצות קודמות</h3><ul>${past.map(p => `<li>${esc(new Date(p.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}: ${p.rows.filter(r => r.pass).length} מתוך ${p.rows.length}, גרסה ${esc(p.version)}${p.rows[0]?.model ? `, ${esc([...new Set(p.rows.map(r => r.model))].join(' + '))}` : ''}</li>`).join('')}</ul>` : ''}`;
 }
 async function runAll() {
   const T = state.tests; T.running = true; T.rows = {}; const rows = [];
@@ -163,7 +164,7 @@ async function runAll() {
       if (['no_key', 'rate_limited'].includes(e?.code)) { T.note = errText(e); break; }
       r = { id: c.id, pass: false, actual: errText(e), result: '' };
     }
-    r.sec = Math.round((Date.now() - t0) / 1000); rows.push(r); T.rows[c.id] = r;
+    r.sec = Math.round((Date.now() - t0) / 1000); r.model = state.model; rows.push(r); T.rows[c.id] = r;
   }
   T.running = false; T.now = null;
   if (rows.length === CASES.length) {
