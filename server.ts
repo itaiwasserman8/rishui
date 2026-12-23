@@ -21,7 +21,15 @@ const { buildPrompt, buildAsk, evalRules, FIELDS } = shared.api;
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '40kb' }));
+app.use('/api/ai', express.json({ limit: '14mb' }));
+const MAX_FILES = 6, MAX_FILE = 3_000_000, TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+// קבצים נשלחים ל-Gemini ולא נשמרים בשרת
+function readFiles(b: any): { mimeType: string; data: string }[] | null {
+  if (b?.files === undefined) return [];
+  if (b.mode !== 'desk' || !Array.isArray(b.files) || b.files.length > MAX_FILES) return null;
+  const ok = b.files.every((f: any) => TYPES.includes(f?.mime) && typeof f.data === 'string' && f.data.length < MAX_FILE * 1.4 && /^[A-Za-z0-9+/=]+$/.test(f.data));
+  return ok ? b.files.map((f: any) => ({ mimeType: f.mime, data: f.data })) : null;
+}
 
 // הגנה על המכסה החינמית: עד 20 פניות בדקה לכל כתובת
 const hits = new Map<string, number[]>();
@@ -33,10 +41,10 @@ const limited = (ip: string) => {
 };
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v : '').slice(0, max);
 
-function toPrompt(b: any): string | null {
+function toPrompt(b: any, fileCount: number): string | null {
   if (['open', 'change', 'desk'].includes(b?.mode)) {
     const input = text(b.input, 4000);
-    return input.trim() ? buildPrompt(b.mode, input) : null;
+    return input.trim() ? buildPrompt(b.mode, input, fileCount) : null;
   }
   if (b?.mode === 'ask') {
     const q = text(b.q, 500); if (!q.trim()) return null;
@@ -55,8 +63,8 @@ function toPrompt(b: any): string | null {
 
 app.post('/api/ai', async (req, res) => {
   if (limited(req.ip || '')) return void res.status(429).json({ code: 'rate_limited' });
-  const prompt = toPrompt(req.body);
-  if (!prompt) return void res.status(400).json({ code: 'bad_request' });
+  const files = readFiles(req.body), prompt = files && toPrompt(req.body, files.length);
+  if (!prompt || !files) return void res.status(400).json({ code: 'bad_request' });
   if (!process.env.GEMINI_API_KEY) return void res.status(503).json({ code: 'no_key' });
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
   let quota = 0;
@@ -64,7 +72,7 @@ app.post('/api/ai', async (req, res) => {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), FIRST_WORD_MS);
     try {
       const stream = await ai.models.generateContentStream({
-        model, contents: prompt,
+        model, contents: [{ role: 'user', parts: [{ text: prompt }, ...files.flatMap((f, i) => [{ text: `קובץ ${i + 1}:` }, { inlineData: f }])] }],
         config: { abortSignal: stop.signal, ...(req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }) }
       });
       for await (const part of stream) {

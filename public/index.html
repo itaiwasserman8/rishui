@@ -94,6 +94,10 @@ footer{border-top:1px solid var(--line);padding-block:18px 40px;color:var(--mute
 .req.ok>h3,.req.ok>p{opacity:.55}
 .chat{margin-top:34px;border-top:3px solid var(--navy);padding-top:18px}.chat .q{font-weight:700;margin:16px 0 2px}.chat .a{background:var(--soft);border-radius:6px;padding:12px 16px}.chat .a p{margin:0 0 4px}
 .chat input{flex:1 1 220px;min-height:48px;padding:8px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg)}
+.drop{border:1.5px dashed var(--line);border-radius:6px;padding:12px;margin-top:12px}.drop input{position:absolute;opacity:0;width:1px}.drop label{display:inline-flex;align-items:center;margin-inline-end:10px}.drop input:focus-visible+span{outline:3px solid var(--red)}
+.drop ul{list-style:none;margin:0;padding:0}.drop li{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;overflow-wrap:anywhere}
+.ponly{display:none}td[class^=s-]{white-space:nowrap}
+@media print{.ponly{display:block}:root{color-scheme:light}.top,.awn,footer,.chat,.topics,.prog,.row,.done,.two>section:first-child,details,.guard{display:none!important}.two{display:block}.req{break-inside:avoid}main{padding:0}}
 @media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:3px 0}}
 </style>
 <div class="top"><div class="w"><button class="brand" data-tab="home">רישוי <i>בקליק</i></button><nav role="tablist" id="tabs" aria-label="מסכים"></nav></div></div>

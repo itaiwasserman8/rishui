@@ -10,7 +10,10 @@ const MODES = {
 const TABS = { home: 'בית', ...Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.tab])), tests: 'בדיקות', rules: 'ידע וכללים' };
 const state = { open: {}, change: {}, desk: {}, tests: { rows: {}, running: false }, tab: 'home' };
 Object.assign(state.open, { wiz: {}, step: 0, free: false });
-try { const o = JSON.parse(sessionStorage.getItem('rb') || '{}'); for (const k in MODES) Object.assign(state[k], o.inputs?.[k]); } catch {}
+try { const o = JSON.parse(sessionStorage.getItem('rb') || '{}'); for (const k in MODES) {
+    const { res, ...rest } = o.inputs?.[k] || {}; Object.assign(state[k], rest);
+    if (res) { const r = JSON.parse(res); if (r.scope !== 'out') finish(r); else r.rows = []; state[k].res = r; }
+  } } catch {}
 
 // היסטוריית ההרצות נשמרת בדפדפן הזה. להעברה הלאה יש כפתור העתקה בלשונית ״בדיקות״.
 const RUNS = 'rb-runs';
@@ -25,11 +28,38 @@ async function ai(body, onText, signal) {
   for (;;) { const { done, value } = await reader.read(); if (done) break; text += dec.decode(value, { stream: true }); onText?.({ text }); }
   return text + dec.decode();
 }
-async function run(mode, input, onText, signal, known) {
+// תמונות מוקטנות לפני שליחה, כדי לחסוך זמן ומכסה
+const MAX_FILES = 6;
+async function readFile(file) {
+  let blob = file;
+  if (file.type.startsWith('image/')) {
+    const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .85));
+  } else if (file.type !== 'application/pdf') throw 'type';
+  if (blob.size > 3e6) throw 'size';
+  const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+  return { name: file.name, mime: blob.type || file.type, data };
+}
+const loadSamples = names => Promise.all(names.map(async n => readFile(new File([await (await fetch('samples/' + n)).blob()], n, { type: 'image/jpeg' }))));
+async function addFiles(list) {
+  const s = state.desk; s.files ??= []; s.ferr = '';
+  for (const f of list) {
+    if (s.files.length >= MAX_FILES) { s.ferr = `אפשר לצרף עד ${MAX_FILES} קבצים.`; break; }
+    try { s.files.push(await readFile(f)); } catch (e) { s.ferr = e === 'size' ? `הקובץ ${f.name} גדול מ-3MB.` : `אי אפשר לקרוא את ${f.name}. מתאימים PDF, JPG ו-PNG.`; }
+  }
+  drawFiles();
+}
+function drawFiles() {
+  const el = $('#files'), s = state.desk; if (!el) return;
+  el.innerHTML = `${(s.files || []).map((f, i) => `<li><span>${esc(f.name)}</span><button type="button" class="ghost" data-rm="${i}" aria-label="הסרת ${esc(f.name)}">הסרה</button></li>`).join('')}${s.ferr ? `<li class="msg">${esc(s.ferr)}</li>` : ''}`;
+}
+async function run(mode, input, onText, signal, known, files = []) {
   for (let n = 0; ; n++) {
-    const text = await ai({ mode, input }, onText, signal);
+    const text = await ai({ mode, input, ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal);
     let raw; try { raw = parseJSON(text); } catch { console.error('bad json', text.length, text.slice(-120)); if (n) throw { code: 'bad_json' }; continue; }
-    const res = process(mode, raw, input, known); if (n) res.log.retried = true;
+    const res = process(mode, raw, input, known, files.map(f => f.name)); if (n) res.log.retried = true;
     return res;
   }
 }
@@ -56,6 +86,7 @@ function guardLine(l) {
   if (l.retried) p.push('התשובה הראשונה חזרה פגומה, והבדיקה רצה שוב');
   if (l.conflict.length) p.push(`הוסר הסבר שסתר את הבדיקה (${l.conflict.map(esc).join(', ')})`);
   if (l.extra.length) p.push(`הטיוטה מזכירה מסמך שלא נדרש כאן: ${l.extra.map(esc).join(', ')}. מחקו לפני שליחה`);
+  if (l.undrafted) p.push('הטיוטה לא מזכירה את הפער בין הקובץ לפנייה. הוסיפו לפני שליחה');
   if (l.unknown.length) p.push(`נמחקו ${l.unknown.length} דרישות בלי מקור`);
   if (l.blocked) p.push('נחסם ניסוח שמבטיח אישור או פטור');
   return `<p class="guard"><b>בקרה:</b> ${p.join('. ') || 'כל העובדות נמצאו בטקסט, וכל הדרישות קושרו למקור'}.</p>`;
@@ -68,8 +99,8 @@ function resultHTML(mode, res) {
   const askBox = `<section class="chat"><h2>שאלו על העסק שלכם</h2><p class="sub">התשובות נשענות רק על הדרישות שבדוח. בלי מקור, אין תשובה.</p><div data-log aria-live="polite">${(res.chat || []).map(chatHTML).join('')}</div>${res.chat?.length ? '' : `<div class="topics">${(mode === 'open' ? ['מה הכי דחוף לברר לפני חתימה?', 'כמה זמן ייקח לקבל היתר?', 'מה ישתנה אם אוסיף בשר לתפריט?'] : ['מה עושים קודם?', 'אילו מסמכים צריך להכין מחדש?']).map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form data-ask class="row"><input id="q-${mode}" aria-label="שאלה על העסק" autocomplete="off" placeholder="כתבו שאלה"><button class="go">שליחה</button></form></section>`;
   if (mode === 'desk') {
     const need = res.docs.filter(d => d.need !== 'no'), bad = need.filter(d => d.s !== 'present'), order = { defect: 0, missing: 1, unclear: 2, present: 3 };
-    return `${flags}<p class="verdict">${bad.length ? `${bad.length} מתוך ${need.length} מסמכים דורשים טיפול` : `כל ${need.length} המסמכים צורפו. אפשר להעביר לבדיקת עובדת`}</p><p>${esc(res.summary)}</p>
-<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${STAT[d.s]}</td><td>${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
+    return `${flags}<p class="verdict">${bad.length ? `${bad.length} מתוך ${need.length} מסמכים דורשים טיפול` : `כל ${need.length} המסמכים צורפו. אפשר להעביר לבדיקת עובדת`}</p><p>${esc(res.summary)}</p>${(res.mismatch || []).map(x => `<p class="msg"><b>פער בנתונים:</b> בקובץ ${esc(x.file)} כתוב ${x.inFile} ${x.label}, ובפנייה ${x.inMail} ${x.label}.</p>`).join('')}${(res.files || []).some(f => !f.type) ? `<p class="msg">לא זוהה: ${res.files.filter(f => !f.type).map(f => esc(f.name)).join(', ')}. צריך לפתוח ולבדוק ידנית.</p>` : ''}
+<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${STAT[d.s]}</td><td>${d.file ? `<b>${esc(d.file)}</b><br>` : ''}${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
 ${qs}${res.draft ? `<div class="draft"><h3 class="grp" style="margin-top:0">טיוטת תשובה</h3><textarea id="draft" aria-label="טיוטת תשובה">${esc(res.draft)}</textarea><label class="chk"><input type="checkbox" id="okd"> קראתי, בדקתי מול התיק ואני מאשרת את הנוסח</label><button class="go" id="copyd" disabled>העתקה לשליחה</button> <span class="src">המערכת לא שולחת בעצמה ולא מאשרת בקשות.</span></div>` : ''}
 ${factsHTML(res)}${guardLine(res.log)}`;
   }
@@ -79,11 +110,11 @@ ${factsHTML(res)}${guardLine(res.log)}`;
 ${group('חדש או השתנה', must, res)}${group('צריך בירור', ch.filter(r => r.s === 'ask'), res)}${qs}${factsHTML(res)}<details><summary>דרישות שממשיכות לחול (${Y.filter(r => !r.changed).length})</summary>${Y.filter(r => !r.changed).map(r => reqHTML(r, res)).join('')}</details>${askBox}${guardLine(res.log)}`;
   }
   const all = [...Y, ...A], T = res.topic, vis = all.filter(r => !T || r.rule.c === T), dn = all.filter(r => res.done?.[r.id]).length;
-  return `${flags}<p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p>
+  return `${flags}<p class="ponly">רישוי בקליק, דוח מיום ${new Date().toLocaleDateString('he-IL')}. אב-טיפוס סטודנטיאלי: עוזר להתמצא, ואינו מחליף בדיקה מול אגף רישוי עסקים.</p><p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p>
 <p style="margin:0">טופלו ${dn} מתוך ${all.length}</p><div class="prog"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div>
 <div class="topics"><button data-topic="" aria-pressed="${!T}">הכול (${all.length})</button>${Object.entries(TOPICS).map(([k, t]) => [k, t, all.filter(r => r.rule.c === k).length]).filter(x => x[2]).map(([k, t, n]) => `<button data-topic="${k}" aria-pressed="${T === k}">${t} (${n})</button>`).join('')}</div>
 ${Object.entries(STAGES).map(([n, t]) => { const g = vis.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
-${qs}<details><summary>נבדק ולא חל (${N.length})</summary><p>${N.map(r => esc(r.rule.t)).join(' · ')}</p></details><div class="row"><button class="ghost" id="copyr">העתקת הדוח</button></div>${askBox}${factsHTML(res)}${guardLine(res.log)}`;
+${qs}<details><summary>נבדק ולא חל (${N.length})</summary><p>${N.map(r => esc(r.rule.t)).join(' · ')}</p></details><div class="row"><button class="ghost" id="copyr">העתקת הדוח</button><button class="ghost" id="prn">הדפסה או שמירה כ-PDF</button></div>${askBox}${factsHTML(res)}${guardLine(res.log)}`;
 }
 
 const chatHTML = c => `<p class="q">${esc(c.q)}</p><div class="a">${c.html || esc(c.wait)}</div>`;
@@ -113,11 +144,11 @@ function draw() {
   if (state.tab === 'rules') return drawRules();
   const m = state.tab, M = MODES[m], s = state[m];
   main.innerHTML = `<div class="two"><section>${m === 'open' ? '<div class="seg"><button aria-pressed="false" data-free="0">שאלון</button><button aria-pressed="true">לכתוב חופשי</button></div>' : ''}<h2>${M.h}</h2><p class="sub">${M.sub}</p>
-<textarea id="in-${m}" maxlength="4000" aria-label="${M.h}">${esc(s.input ?? '')}</textarea>
+<textarea id="in-${m}" maxlength="4000" aria-label="${M.h}">${esc(s.input ?? '')}</textarea>${m === 'desk' ? `<div class="drop" id="drop"><label class="ghost" for="fin">צירוף מסמכים</label><input id="fin" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><span class="src">או גרירה לכאן. PDF או תמונה, עד ${MAX_FILES}. רק מסמכים מומצאים: הקבצים נשלחים ל-Gemini, ובמסלול החינמי גוגל עשויה להשתמש בהם.</span><ul id="files"></ul></div>` : ''}
 <div class="row"><button class="go" id="go">${M.btn}</button><button class="ghost" id="stop" hidden>עצירה</button></div>
 <div class="eg"><p>או נסו דוגמה</p>${CASES.filter(c => c.mode === m).map(c => `<button data-case="${c.id}">${esc(c.name)} <small>${esc(c.kind)}</small></button>`).join('')}</div></section>
 <section id="out" aria-live="polite"></section></div>`;
-  paint(m);
+  paint(m); if (m === 'desk') drawFiles();
 }
 function paint(m) {
   const s = state[m], out = $('#out'); if (!out || state.tab !== m) return;
@@ -135,16 +166,17 @@ async function go(m, text, known) {
     s.res = await run(m, input, ({ text }) => {
       s.prog = /"(why|docs)"/.test(text) ? `בודק: ${new Set(text.match(/"[RD]\d+"/g) || []).size} פריטים עד עכשיו` : /"evidence"/.test(text) ? 'מצמיד ציטוט לכל עובדה' : 'מחלץ עובדות מהטקסט';
       const p = $('#prog'); if (p && state.tab === m) p.textContent = s.prog;
-    }, s.ctl.signal, known);
+    }, s.ctl.signal, known, m === 'desk' ? s.files : []);
   } catch (e) { s.error = errText(e); }
-  s.busy = false; paint(m);
+  s.busy = false; save(); paint(m);
 }
-const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => [k, k === 'open' ? { input: state[k].input, wiz: state[k].wiz, step: state[k].step, free: state[k].free } : { input: state[k].input }])) })); } catch {} };
+const pack = r => r && JSON.stringify({ ...r, rows: undefined, asking: false });
+const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res } = state[k]; return [k, { input, wiz, step, free, view: view && !!res, res: pack(res) }]; })) })); } catch {} };
 
 function drawTests() {
   const T = state.tests, rows = CASES.map(c => T.rows[c.id] || RECORDED?.rows.find(r => r.id === c.id)), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
   const past = (T.past || []).slice(0, 8);
-  main.innerHTML = `<h2>9 בדיקות, הרצה חיה</h2><p class="sub">לכל מסך שני מקרים רגילים ואחד קשה. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
+  main.innerHTML = `<h2>${CASES.length} בדיקות, הרצה חיה</h2><p class="sub">לכל מסך שני מקרים רגילים ואחד קשה, ועוד מקרה עם מסמכים מצורפים. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
 <p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
 <div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
 <table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${CASES.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span></td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
@@ -157,7 +189,7 @@ async function runAll() {
     const t0 = Date.now(); let r;
     try {
       let res;
-      for (let n = 0; !res; n++) try { res = await run(c.mode, c.input); } catch (e) {
+      for (let n = 0; !res; n++) try { res = await run(c.mode, c.input, null, null, {}, c.files ? await loadSamples(c.files) : []); } catch (e) {
         if (e?.code !== 'rate_limited' || n === 3) throw e;
         T.note = `הגענו למכסה לדקה. ממשיך לבד בעוד חצי דקה (${rows.length} מתוך ${CASES.length} הושלמו)`; if (state.tab === 'tests') drawTests();
         await new Promise(ok => setTimeout(ok, 30000));
@@ -182,7 +214,7 @@ function drawRules() {
   main.innerHTML = `<h2>מה משותף לכל המסכים</h2><p class="sub">בסיס ידע אחד, הגדרת תפקיד אחת ובקרה אחת. מסך שמתעדכן כאן מתעדכן בכולם.</p>
 <div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מסביר למה דרישה חלה דווקא על העסק הזה</li><li>מזהה מסמכים ומנסח טיוטות ושאלות</li></ul></div>
 <div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
-<div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>מסמכים מזוהים לפי מה שכתוב בפנייה, לא מקובץ מצורף</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
+<div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
 <p class="sub">הרעיון של שאלון ודוח אישי נשען על <a href="https://rishui.a-impact.co.il/" target="_blank" rel="noopener">מערכת קיימת לרישוי עסקים</a>. מסכי השינוי והדלפק, הבקרה והבדיקות נבנו לפרויקט הזה.</p><h3 class="grp">מקורות</h3><ul>${Object.values(SOURCES).map(s => `<li><a href="${s.url}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${s.date}</li>`).join('')}</ul>
 <h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
 }
@@ -206,7 +238,9 @@ document.addEventListener('click', async e => {
   else if (b.id === 'go') go(m);
   else if (b.id === 'stop') state[m].ctl?.abort();
   else if (b.id === 'runall') runAll();
-  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { state.desk.files = []; state.desk.ferr = ''; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.rm) { state.desk.files.splice(+b.dataset.rm, 1); drawFiles(); }
+  else if (b.id === 'prn') print();
   else if (b.id === 'copyt') { try { await navigator.clipboard.writeText(JSON.stringify(state.tests.past[0])); b.textContent = 'הועתק'; } catch { b.textContent = 'ההעתקה נחסמה'; } }
   else if (b.id === 'copyd' || b.id === 'copyr') {
     const txt = b.id === 'copyd' ? $('#draft').value : state[m].res.rows.filter(r => r.s !== 'no').map(r => `${r.s === 'yes' ? 'חל' : 'לבירור'} | ${r.rule.t}: ${r.d} מה עושים: ${r.rule.a} (מקור: ${SOURCES[r.rule.src].name}${r.rule.pg ? ', ' + r.rule.pg : ''})`).join('\n');
@@ -214,14 +248,16 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'fin') { addFiles([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'okd') $('#copyd').disabled = !e.target.checked;
-  const D = e.target.dataset?.done; if (D) { const R = state.open.res; (R.done ??= {})[D] = e.target.checked; paint('open'); $(`[data-done="${D}"]`)?.focus(); return; }
+  const D = e.target.dataset?.done; if (D) { const R = state.open.res; (R.done ??= {})[D] = e.target.checked; save(); paint('open'); $(`[data-done="${D}"]`)?.focus(); return; }
   if (e.target.dataset?.w && e.target.type === 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; return save(); }
   const k = e.target.dataset?.f; if (!k) return;
   const res = state[state.tab].res, v = e.target.value;
   res.profile[k] = v === '' ? null : FIELDS[k][1] === 'num' ? Math.max(0, Number(v)) : v === '1';
-  (res.manual ??= {})[k] = true; finish(res); paint(state.tab); $('#f-' + k)?.focus();
+  (res.manual ??= {})[k] = true; finish(res); save(); paint(state.tab); $('#f-' + k)?.focus();
 });
+for (const t of ['dragover', 'drop']) document.addEventListener(t, e => { const d = e.target.closest?.('#drop'); if (!d) return; e.preventDefault(); if (t === 'drop') addFiles(e.dataTransfer.files); });
 document.addEventListener('input', e => {
   if (e.target.id?.startsWith('in-')) { state[state.tab].input = e.target.value; save(); }
   if (e.target.dataset?.w && e.target.type !== 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; save(); }
@@ -236,7 +272,7 @@ async function ask(q) {
     if (!ids.length || isBanned(t)) c.html = '<p>אין לי מקור לזה. כדאי לשאול את אגף רישוי עסקים, 03-7244600.</p>';
     else { c.a = clean(t); c.html = `<p>${esc(c.a)}</p><p class="src">על סמך: ${ids.map(i => { const r = RULES.find(x => x.id === i); return esc(r.t) + ' (' + srcLine(r) + ')'; }).join(' · ')}</p>`; }
   } catch (x) { c.html = `<p>${esc(errText(x))}</p>`; }
-  res.asking = false; paint(m);
+  res.asking = false; save(); paint(m);
 }
 document.addEventListener('submit', e => { e.preventDefault(); const i = $('input', e.target); ask(i.value); });
 show(location.hash.slice(1));
