@@ -7,9 +7,7 @@ import vm from 'node:vm';
 import { GoogleGenAI } from '@google/genai';
 
 const PORT = 3000;
-// לפי הסדר: המודל עם המכסה החינמית הגדולה קודם, והבאים אחריו לגיבוי כשהוא עמוס או לא עונה
-const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.8-flash').split(',');
-const FIRST_WORD_MS = 25_000;
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.7-flash';
 const PUBLIC = path.join(process.cwd(), 'public');
 
 // אותם קבצים שרצים בדפדפן: בסיס הידע, הגדרת התפקיד והבקרה
@@ -58,33 +56,22 @@ app.post('/api/ai', async (req, res) => {
   const prompt = toPrompt(req.body);
   if (!prompt) return void res.status(400).json({ code: 'bad_request' });
   if (!process.env.GEMINI_API_KEY) return void res.status(503).json({ code: 'no_key' });
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
-  let quota = 0;
-  for (const model of MODELS) {
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), FIRST_WORD_MS);
-    try {
-      const stream = await ai.models.generateContentStream({
-        model, contents: prompt,
-        config: { abortSignal: stop.signal, ...(req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }) }
-      });
-      for await (const part of stream) {
-        if (!part.text) continue;
-        clearTimeout(timer);
-        if (!res.headersSent) { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('X-Model', model); }
-        res.write(part.text);
-      }
-      clearTimeout(timer);
-      if (res.headersSent) return void res.end();
-      throw new Error('empty answer');
-    } catch (e: any) {
-      clearTimeout(timer);
-      console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status, String(e?.message).slice(0, 160));
-      if (res.headersSent) return void res.destroy(); // התשובה כבר התחילה: הדפדפן יציג שגיאה ולא חצי דוח
-      if (e?.status === 429) quota++;
-    }
+  try {
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const stream = await ai.models.generateContentStream({
+      model: MODEL, contents: prompt,
+      config: req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }
+    });
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    for await (const part of stream) if (part.text) res.write(part.text);
+    res.end();
+  } catch (e: any) {
+    console.error('Gemini:', e?.status, e?.message);
+    if (res.headersSent) return void res.destroy();
+    const s = e?.status === 429 ? 429 : 502;
+    res.status(s).json({ code: s === 429 ? 'rate_limited' : 'upstream' });
   }
-  res.status(quota === MODELS.length ? 429 : 502).json({ code: quota === MODELS.length ? 'rate_limited' : 'upstream' });
 });
-app.get('/api/health', (_req, res) => void res.json({ ok: true, models: MODELS, key: !!process.env.GEMINI_API_KEY }));
+app.get('/api/health', (_req, res) => void res.json({ ok: true, model: MODEL, key: !!process.env.GEMINI_API_KEY }));
 app.use(express.static(PUBLIC));
 app.listen(PORT, '0.0.0.0', () => console.log(`רישוי בקליק: http://localhost:${PORT}`));
