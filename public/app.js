@@ -189,15 +189,15 @@ function drawTests() {
   main.innerHTML = `<h2>${ALL.length} בדיקות</h2><p class="sub">${CASES.length} בדיקות רצות מול ה-AI. ${FIXES.length} בדיקות של תיקונים רצות בלי AI: מזינים לבקרה תשובה שגויה ובודקים שהקוד מתקן. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
 <p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
 <div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${T.running ? '' : `<button class="ghost" id="runfix">רק התיקונים, בלי AI</button><button class="ghost" id="runlive">התיקונים מול ה-AI (${FIXES.filter(c => c.live).length} פניות)</button>`}${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
-<table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${ALL.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span></td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? (r.live ? '<b>מול ה-AI:</b> ' : '') + esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
+<table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${ALL.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span>${c.live && !T.running ? `<br><button class="ghost" data-one="${c.id}">מול ה-AI</button>` : ''}</td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? (r.live ? '<b>מול ה-AI:</b> ' : '') + esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
 ${past.length ? `<h3 class="grp">הרצות קודמות</h3><ul>${past.map(p => `<li>${esc(new Date(p.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}: ${p.rows.filter(r => r.pass).length} מתוך ${p.rows.length}, גרסה ${esc(p.version)}${p.rows[0]?.model ? `, ${esc([...new Set(p.rows.map(r => r.model))].join(' + '))}` : ''}</li>`).join('')}</ul>` : ''}`;
 }
 // kind: all = 11 מול ה-AI ו-13 בלי, fix = התיקונים בלי AI, live = התיקונים מול ה-AI. בין פניות ל-AI מחכים 6 שניות
 async function runAll(kind = 'all') {
-  const T = state.tests, list = kind === 'all' ? [...CASES, ...FIXES] : kind === 'fix' ? FIXES : FIXES.filter(c => c.live);
+  const T = state.tests, list = kind === 'all' ? [...CASES, ...FIXES] : kind === 'fix' ? FIXES : FIXES.filter(c => c.live && (kind === 'live' || c.id === kind));
   T.running = true; if (kind === 'all') T.rows = {}; const rows = []; let last = 0;
   for (const c of list) {
-    const viaAI = !c.raw || kind === 'live';
+    const viaAI = !c.raw || !['all', 'fix'].includes(kind);
     T.now = c.id; T.note = `מריץ ${rows.length + 1} מתוך ${list.length}`; if (state.tab === 'tests') drawTests();
     if (viaAI && last) await new Promise(ok => setTimeout(ok, Math.max(0, last + 6500 - Date.now())));
     const t0 = Date.now(); let r;
@@ -218,7 +218,7 @@ async function runAll(kind = 'all') {
     r.live = viaAI && !!c.raw; r.sec = Math.round((Date.now() - t0) / 1000); r.model = viaAI ? state.model : 'בלי AI'; rows.push(r); T.rows[c.id] = r;
   }
   T.running = false; T.now = null;
-  if (kind !== 'all' && rows.length === list.length) T.note = `${kind === 'live' ? 'התיקונים מול ה-AI' : 'התיקונים, בלי AI'}: ${rows.filter(r => r.pass).length} מתוך ${rows.length} עברו`;
+  if (kind !== 'all' && rows.length === list.length) T.note = `${kind === 'fix' ? 'התיקונים, בלי AI' : kind === 'live' ? 'התיקונים מול ה-AI' : list[0].name}: ${rows.filter(r => r.pass).length} מתוך ${rows.length} עברו`;
   if (kind === 'all' && rows.length === list.length) {
     T.note = `הגדרת תפקיד ${PROMPT_VERSION}`;
     const rec = { at: new Date().toISOString(), version: PROMPT_VERSION, rows }; T.past = [rec, ...(T.past || [])];
@@ -258,6 +258,7 @@ document.addEventListener('click', async e => {
   else if (b.id === 'runall') runAll();
   else if (b.id === 'runfix') runAll('fix');
   else if (b.id === 'runlive') runAll('live');
+  else if (b.dataset.one) runAll(b.dataset.one);
   else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { state.desk.files = []; state.desk.ferr = ''; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
   else if (b.dataset.rm) { state.desk.files.splice(+b.dataset.rm, 1); drawFiles(); }
   else if (b.id === 'prn') print();

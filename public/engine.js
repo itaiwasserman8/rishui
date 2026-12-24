@@ -105,6 +105,16 @@ function rawFishIn(input) {
   }
   return '';
 }
+// דג או פירות ים שנאמרו במפורש, כשה-AI לא רשם אותם. לא שימורים, לא תחליף טבעוני, ולא משהו ששוללים או מורידים מהתפריט
+function freshFishIn(input) {
+  const t = String(input || '');
+  for (const m of t.matchAll(/(?<![א-ת])[והבלמש]{0,2}(?:סלמון|דניס|לברק|אינטיאס|דגים|שרימפס|קלמרי|פירות[ -]ים|סשימי)(?![א-ת])/g)) {
+    const pre = t.slice(0, m.index).split(/[.;\n!?]/).pop(), next = t.slice(m.index + m[0].length).trim().split(/\s+/)[0] || '';
+    if (/(^|\s)[ושמ]?(בלי|ללא|אין|לא|במקום|שימורי|קופסאות|מקופסה|משומר\S*|טבעוני\S*|להוריד|מוריד\S*|נוריד|להפסיק|מפסיק\S*|להוציא|מוציא\S*)(\s|$)/.test(pre.split(/\s+/).slice(-6).join(' ')) || /^(טבעוני|מקופסה|משומר|מקופסאות)/.test(next)) continue;
+    return { q: m[0].trim(), added: /(להוסיף|מוסיפ\S*|מוסיף|נוסיף|הוספת|הוספה)(\s+\S+){0,4}\s*$/.test(pre) };
+  }
+  return null;
+}
 // "חלבי" לא אומר דבר על דגים, ולפי מדריך העירייה (עמ׳ 38) דגים הם שקובעים
 const DAIRY = /(?:^|[^א-ת])[והבל]?חלבי(?:ת|ים|ות)?(?![א-ת])/;
 const NOFISH = /(?:בלי|ללא|אין|לא)\s+(?:מגישים\s+|נגיש\s+|יהיו\s+)?(?:בשר\s*(?:,|ו|או|וללא|ובלי|ולא)?\s*(?:בלי\s+|ללא\s+)?)?(?:ו?דג(?:ים)?)|טבעוני|צמחוני/;
@@ -164,6 +174,11 @@ function refine(res, raw, input, mode, log) {
     if (p.raw_fish !== true && rawFishIn(input)) set('raw_fish', true, rawFishIn(input));
     const areas = areasIn(input);
     if (areas.length > 1 && !/להרחיב|מרחיב|נרחיב|להגדיל|מגדיל|נגדיל/.test(input)) { res.areas = areas; drop(p, 'area_m2'); }
+  }
+  const fish = p.meat_fish === null && freshFishIn(input);
+  if (fish) {
+    set('meat_fish', true, fish.q);
+    if (!one && fish.added) { if (!res.changes.includes('menu')) res.changes.push('menu'); }
   }
   const times = closingTimes(input);
   if (times.length) {
