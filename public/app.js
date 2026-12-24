@@ -55,7 +55,12 @@ function drawFiles() {
 }
 async function run(mode, input, onText, signal, known, files = []) {
   for (let n = 0; ; n++) {
-    const text = await ai({ mode, input, ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal);
+    let text;
+    // Google לא ענה: מחכים 4 שניות ומנסים שוב לבד, פעם אחת. עצירה של המשתמש או מכסה שנגמרה לא חוזרות
+    for (let k = 0; ; k++) try { text = await ai({ mode, input, ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal); break; } catch (e) {
+      if (k || e?.code !== 'upstream') throw e;
+      await new Promise((ok, no) => { const t = setTimeout(ok, 4000); signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('stopped', 'AbortError')); }, { once: true }); });
+    }
     let raw; try { raw = parseJSON(text); } catch { console.error('bad json', text.length, text.slice(-120)); if (n) throw { code: 'bad_json' }; continue; }
     const res = process(mode, raw, input, known, files.map(f => f.name)); if (n) res.log.retried = true;
     return res;
