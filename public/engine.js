@@ -115,6 +115,15 @@ function freshFishIn(input) {
   }
   return null;
 }
+// בישול או טיגון שנאמרו במפורש ("על הפלנצ'ה"), כשה-AI לא רשם אותם. לא כששוללים אותם
+function cookingIn(input) {
+  const t = String(input || '');
+  for (const m of t.matchAll(/(?<![א-ת])[והבלמש]{0,2}(?:פלנצ['׳’]?ה|גריל|מנגל|טיגון|מטגנים|מטוגנ\S*|צ['׳’]יפס|בישול|מבשלים)(?![א-ת])/g)) {
+    const pre = t.slice(0, m.index).split(/[.;\n!?]/).pop().split(/\s+/).slice(-5).join(' ');
+    if (!/(^|\s)[ושמ]?(בלי|ללא|אין|לא|במקום|להוריד|מוריד\S*|נוריד|להפסיק|מפסיק\S*|להוציא|מוציא\S*|טוסטר)(\s|$)/.test(pre)) return m[0].trim();
+  }
+  return '';
+}
 // "חלבי" לא אומר דבר על דגים, ולפי מדריך העירייה (עמ׳ 38) דגים הם שקובעים
 const DAIRY = /(?:^|[^א-ת])[והבל]?חלבי(?:ת|ים|ות)?(?![א-ת])/;
 const NOFISH = /(?:בלי|ללא|אין|לא)\s+(?:מגישים\s+|נגיש\s+|יהיו\s+)?(?:בשר\s*(?:,|ו|או|וללא|ובלי|ולא)?\s*(?:בלי\s+|ללא\s+)?)?(?:ו?דג(?:ים)?)|טבעוני|צמחוני/;
@@ -180,6 +189,7 @@ function refine(res, raw, input, mode, log) {
     set('meat_fish', true, fish.q);
     if (!one && fish.added) { if (!res.changes.includes('menu')) res.changes.push('menu'); }
   }
+  if (p.cooking !== true && cookingIn(input)) set('cooking', true, cookingIn(input));
   const times = closingTimes(input);
   if (times.length) {
     const late = times.find(x => x.late), v = !!late, q = (late || times[0]).q, mixed = new Set(times.map(x => x.late)).size > 1;
