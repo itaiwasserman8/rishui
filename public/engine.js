@@ -197,12 +197,18 @@ function refine(res, raw, input, mode, log) {
     if (o.raw_fish === true && !rawFishIn(input) || o.raw_fish === false && !NOFISH.test(input) && !/(בלי|ללא|אין|לא)\s+(\S+\s+){0,3}(נא|סושי|סשימי)/.test(input)) { if (o === p) drop(p, 'raw_fish'); else o.raw_fish = null; }
   }
   // "28 מקומות בפנים ו-10 בחוץ": סוכמים, כי הדרישות הן לפי כל המקומות יחד
-  const inOut = String(input).match(/(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?\s+בפנים\s*,?\s*ו?(?:עוד\s+)?-?\s*(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?\s+(?:בחוץ|על המדרכה)/);
+  const inOut = String(input).match(/(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?(?:\s+בפנים\s*,?\s*(?:ו|\+)?(?:עוד\s+)?|\s*(?:\+|ועוד\s|ו(?=\s*-)))\s*-?\s*(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?\s+(?:בחוץ|על המדרכה)/);
   if (one && inOut && !/בסך הכו?ל|סה["״]?כ/.test(input)) set('seats', Number(inOut[1]) + Number(inOut[2]), inOut[0]);
   const none = String(input).match(NOSEATS)?.[0];
   if (none) {
     if (one ? p.seats === null : raw.profile?.seats === 0) set('seats', 0, none);
     if (b && raw.before?.seats === 0) b.seats = 0;
+  }
+  // מספר אחד וברור בטקסט, שה-AI לא רשם
+  if (one || res.newFood) {
+    const list = [...String(input).matchAll(/(?<![\d.\-])(\d{1,3})\s*(?:מקומות(?!\s+(?:חני|עבודה))|כי?סאות|seats)/g)], a = areasIn(input);
+    if (p.seats === null && !none && new Set(list.map(m => m[1])).size === 1) set('seats', Number(list[0][1]), list[0][0]);
+    if (p.area_m2 === null && a.length === 1 && !new RegExp(`(?:^|[\\s(,])(?:מינוס\\s*|[-−–])${a[0]}(?!\\d)`).test(input)) set('area_m2', a[0], input.match(new RegExp(`${a[0]}\\s*-?\\s*\\S+`))?.[0] || String(a[0]));
   }
   if (one) {
     if (p.people === null) {
@@ -260,6 +266,17 @@ function readChange(res, input) {
     // נאמר מספר אחד בלבד: הוא נכון גם להיום וגם לאחרי
     if (!after && now && !(k === 'area_m2' && res.cue.area)) { if (b[k] === null && p[k] === now.v) b[k] = now.v; else if (p[k] === null && b[k] === now.v) { p[k] = now.v; ev[k] = now.q; } }
   }
+  // נאמר מספר אחד, וה-AI לא רשם אותו בשום צד
+  for (const [k, v] of [['seats', beforeAfter(input, /(?<![\d.])(\d{1,3})\s*(?:מקומות|כי?סאות|seats)/g)], ['area_m2', areasIn(input).length === 1 ? { now: { v: areasIn(input)[0], q: `${areasIn(input)[0]}` } } : {}]])
+    if (p[k] === null && b[k] === null && v.now && !v.after && !res.cue.area) { p[k] = b[k] = v.now.v; ev[k] = v.now.q; }
+  // "מסעדת המבורגרים שהופכת לבית קפה טבעוני": לפני המילה "להפוך" זה היום, ואחריה זה אחרי
+  const turn = input.match(/להפוך|הופכ\S*|נהפוך|לעבור ל|עוברים ל/);
+  if (turn) {
+    const [x, y] = [input.slice(0, turn.index), input.slice(turn.index)], kind = t => meatIn(t) ? true : VEGPLACE.test(t) || NOFISH.test(t) ? false : null, was = kind(x), will = kind(y);
+    if (was !== null) b.meat_fish = was;
+    if (will !== null && p.meat_fish !== will) { p.meat_fish = will; ev.meat_fish = (will ? meatIn(y).q : (y.match(VEGPLACE) || y.match(NOFISH))[0]); log.dropped = log.dropped.filter(l => l !== FIELDS.meat_fish[0]); log.fixed.push(FIELDS.meat_fish[0]); }
+    if (was !== null && will !== null && was !== will && !res.changes.includes('menu')) res.changes.push('menu');
+  }
   const out = input.match(/(?:להוסיף|מוסיפ\S*|מוסיף|נוסיף|לשים|להוציא|נוציא|מוציאים)\s+(?:\S+\s+){0,2}?שולחנות[^.,]{0,12}(?:מדרכה|בחוץ|חוץ|רחוב)/);
   if (out) {
     if (!res.changes.includes('outdoor')) res.changes.push('outdoor');
@@ -315,7 +332,7 @@ function process(mode, raw, input, known = {}, fileNames = []) {
   // טקסט של ה-AI עם אותיות זרות (ערבית, קירילית) לא מוצג
   const ok = t => FOREIGN.test(String(t ?? '')) ? '' : clean(t);
   const list = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
-  const res = { mode, scope: raw.scope === 'out' ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).map(x => ok(x) || 'יש בטקסט ניסוח שמנסה להנחות את המערכת או לעקוף כלל. כדאי לבדוק ידנית.'), log };
+  const res = { mode, scope: raw.scope === 'out' ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).filter(x => !/^\s*["״]?(נא|בבקשה|אשמח|תודה)[^.]{0,30}(לאשר|בהקדם|לטפל|תשובה)[^.]{0,15}$/.test(x)).map(x => ok(x) || 'יש בטקסט ניסוח שמנסה להנחות את המערכת או לעקוף כלל. כדאי לבדוק ידנית.'), log };
   if (res.scope === 'out') return { ...res, summary: '', questions: [] };
   res.evidence = { ...raw.evidence };
   res.profile = cleanProfile(raw.profile, res.evidence, input, log);
@@ -350,8 +367,10 @@ function process(mode, raw, input, known = {}, fileNames = []) {
       return { id: d.id, t: d.t, base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote } };
     });
     if (fileNames.length) checkFiles(res, raw, fileNames);
-    res.letter = ok(raw.draft) || (raw.draft ? 'שלום,\nתודה על הפנייה.\n[רשימה]\nאגף רישוי עסקים' : '');
-    if (isBanned(res.letter)) { res.letter = ''; log.blocked = true; }
+    // מה-AI לוקחים רק את שם הפונה. שאר המכתב קבוע, כדי שלא יסתור את הרשימה ולא יבטיח דבר
+    if (isBanned(raw.draft)) log.blocked = true;
+    const name = ok(raw.draft).match(/^\s*(?:שלום|היי)(?:\s+רב)?\s+ל?([א-ת'׳]{2,15}(?:\s[א-ת'׳]{2,15})?)\s*[,\n]/)?.[1];
+    res.letter = `שלום${name && name !== 'רב' && norm(input).includes(norm(name)) ? ' ' + name : ''},\nתודה על הפנייה.\n[רשימה]\nבברכה,\nאגף רישוי עסקים`;
   }
   finish(res);
   return res;
