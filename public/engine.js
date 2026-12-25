@@ -311,8 +311,9 @@ function process(mode, raw, input, known = {}, fileNames = []) {
       if (!g && d.f(res.profile) !== false) log.added.push(d.t);
       const bad = (s === 'present' || s === 'defect') && (!quoteIn(g?.quote, input) || !d.kw.test(q)), here = attachedIn(d, input);
       if (bad) { s = 'unclear'; quote = ''; }
-      if (s === 'unclear' && here) { s = 'present'; quote = here; }
+      if (s !== 'defect' && s !== 'present' && here) { s = 'present'; quote = here; }
       else if (bad) log.dropped.push(d.t);
+      if (!d.kw.test(input) && !here) s = 'missing'; // המסמך לא מוזכר בפנייה בכלל
       if (s !== 'defect' && laterIn(d, input)) s = 'missing';
       // ההערה של ה-AI נשארת רק כשהוא מתאר פגם. כל השאר נכתב בקוד, כדי שלא תיכנס קביעה שלא נאמרה
       return { id: d.id, t: d.t, base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote } };
@@ -371,7 +372,7 @@ function judgeDoc(res, d) {
     else if (j?.s === 'defect' || f?.s === 'defect') { const w = (j?.s === 'defect' ? j : f).who; to('defect', `לפי ${j?.s === 'defect' ? 'הפנייה' : 'הקובץ'}, חתימה של ${w}. ${need}`, `התכנית חתומה בידי ${w}. ${need}`); }
     else if (d.s === 'present' && !b.file && j?.s !== 'ok') to('unclear', j ? `לפי הפנייה, חתימה של ${j.who}. לא ברור אם זה אדריכל, מהנדס או הנדסאי רשום.` : 'לא נאמר מי חתם על התכנית.', 'נא לציין מי חתם על התכנית. ' + need);
   }
-  if (d.id === 'D7' && d.s !== 'defect') {
+  if (d.id === 'D7' && d.s === 'present') {
     const self = b.file ? /תצהיר|עצמי/.test(b.note) : /תצהיר\s+(ה?נגישות|עצמי)|ביקורת עצמית|נגישות\s+ב?עצמי/.test(t), pro = /מורש(ה|ית|י)\s+ל?ה?נגישות|יועצ?ת?\s+נגישות/.test(b.file ? b.note + ' ' + b.by : t);
     if (area !== null && area > 50 && !pro) self ? to(b.file ? 'unclear' : 'defect', 'תצהיר עצמי לא מספיק מעל 50 מ״ר.', `התקבל תצהיר עצמי, אבל שטח העסק הוא ${area} מ״ר. מעל 50 מ״ר נדרשים מסמכים חתומים בידי מורשה נגישות.`)
       : to('unclear', 'לא נאמר אם חתם מורשה נגישות.', `שטח העסק הוא ${area} מ״ר. מעל 50 מ״ר נדרשת חתימה של מורשה נגישות. נא לציין מי חתם.`);
