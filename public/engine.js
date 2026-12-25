@@ -470,7 +470,7 @@ function questionsFor(res) {
 const NEEDS = { R01: ['meat_fish'], R02: ['meat_fish', 'area_m2', 'seats'], R04: ['area_m2'], R05: ['area_m2', 'seats'], R06: ['area_m2', 'seats'], R07: ['area_m2', 'seats'], R08: ['seats'], R09: ['meat_fish'], R11: ['cooking'], R12: ['new_chimney'], R14: ['outdoor'], R16: ['after_midnight'], R17: ['alcohol'], R18: ['use_ok'], R19: ['north_2052'], R20: ['raw_fish'] };
 const nums = t => String(t ?? '').match(/\d+(?:\.\d+)?/g) || [];
 const tier = n => n <= 30 ? 'עד 30' : n <= 60 ? '31–60' : n <= 100 ? '61–100' : n <= 200 ? '101–200' : 'מעל 200';
-const paxText = p => p.people !== null && p.people >= (p.seats ?? 0) ? `תפוסה של ${p.people} איש` : p.seats !== null ? `${p.seats} מקומות ישיבה` : '';
+const paxText = p => p.people !== null && p.people >= (p.seats ?? 0) ? `תפוסה של ${p.people} איש` : p.seats !== null ? p.seats ? `${p.seats} מקומות ישיבה` : 'בלי מקומות ישיבה' : '';
 function because(res, id) {
   const p = res.profile, size = [paxText(p), p.area_m2 !== null ? `${p.area_m2} מ״ר` : ''].filter(Boolean).join(', ');
   // מצטטים את המשתמש. אחרי תיקון ידני לא מצטטים משפט עם מספר, כי הוא עלול להיות ישן
@@ -478,7 +478,7 @@ function because(res, id) {
   const type = p.meat_fish ? 'כי זו מסעדה (4.2 א׳).' : 'כי זה בית קפה (4.2 ב׳).';
   switch (id) {
     case 'R01': return q('meat_fish');
-    case 'R02': return p.meat_fish ? type : `בית קפה עם ${size}.`;
+    case 'R02': return p.meat_fish ? type : `בית קפה, ${size}.`;
     case 'R04': return `השטח הוא ${p.area_m2} מ״ר, ${p.area_m2 <= 50 ? 'עד 50.' : 'מעל 50, ולכן תצהיר עצמי לא מספיק.'}`;
     case 'R05': case 'R06': case 'R07': return `אצלכם: ${size}.`;
     case 'R08': return `${p.seats} מקומות נמצאים במדרגה ${tier(p.seats)}.`;
