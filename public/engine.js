@@ -233,7 +233,33 @@ function refine(res, raw, input, mode, log) {
   if (times.length) {
     const late = times.find(x => x.late), v = !!late, q = (late || times[0]).q, mixed = new Set(times.map(x => x.late)).size > 1;
     if (one) { if (p.after_midnight !== v && !(p.after_midnight === true && /(?<!לא\s.{0,20})אחרי חצות/.test(input))) set('after_midnight', v, q); }
-    else if (!mixed) { if (p.after_midnight === null) set('after_midnight', v, q); if (!v && b.after_midnight === null) b.after_midnight = false; }
+    else if (mixed) { // "סוגרים היום ב-23:00 ורוצים עד 02:00"
+      const next = times.filter(x => /(רוצ|להאריך|מאריכ|נאריך|עובר|נעבור|לקצר|מקצר|מעכשיו|להיות)[^.]*$/.test(input.slice(0, input.lastIndexOf(x.q)).split(/[.\n;]/).pop() + x.q));
+      if (next.length === 1) { const now = times.find(x => x !== next[0]); if (p.after_midnight !== next[0].late) set('after_midnight', next[0].late, next[0].q); if (b.after_midnight === null) b.after_midnight = now.late; if (!res.changes.includes('hours')) res.changes.push('hours'); }
+    }
+    else { if (p.after_midnight === null) set('after_midnight', v, q); if (!v && b.after_midnight === null) b.after_midnight = false; }
+  }
+}
+// "היום 28 מקומות ... בסך הכול יהיו 44": קוראים בקוד איזה מספר הוא היום ואיזה אחרי, גם אם ה-AI פספס
+const AFTERCUE = /(יהיו|יהיה|בסך הכו?ל|סה["״]?כ|נגיע|מגיע\S*|להגיע|מגדיל\S*|להגדיל|נגדיל|מרחיב\S*|להרחיב|נרחיב|אחרי השינוי|מקטינ\S*|להקטין)[^.\d]{0,25}(?:מ\s*-?\s*\d+(?:\s*[^\s\d]+)?\s*)?(?:\d+\s*מ["״]?ר\s*ו\s*-?\s*)?(?:ל\s*-?\s*)?$/;
+function beforeAfter(input, re) {
+  const all = [...String(input).matchAll(re)].map(m => ({ v: Number(m[1]), q: m[0].trim(), after: (pre => !/(^|\s)מ\s*-?\s*$/.test(pre) && AFTERCUE.test(pre))(input.slice(Math.max(0, m.index - 70), m.index)) }));
+  const after = all.filter(x => x.after), now = all.filter(x => !x.after);
+  return { after: new Set(after.map(x => x.v)).size === 1 ? after[0] : null, now: new Set(now.map(x => x.v)).size === 1 ? now[0] : null };
+}
+function readChange(res, input) {
+  const { profile: p, before: b, evidence: ev, log } = res;
+  for (const [k, re] of [['seats', /(?<![\d.])(\d{1,3})\s*(?:מקומות|כי?סאות|seats)/g], ['area_m2', /(?<![\d.])(\d{1,4})\s*(?:מ["״]?ר|מטר|sqm)(?![א-ת])/g]]) {
+    const { after, now } = beforeAfter(input, re);
+    if (k === 'area_m2' && areasIn(input).length > 2) continue;
+    if (after && (p[k] === null || now && p[k] === now.v && now.v !== after.v)) { p[k] = after.v; ev[k] = after.q; log.fixed.push(FIELDS[k][0]); log.dropped = log.dropped.filter(l => l !== FIELDS[k][0]); if (!res.changes.includes(k === 'seats' ? 'outdoor' : 'area') && k === 'area_m2') res.changes.push('area'); }
+    if (after && now && b[k] === null && now.v !== after.v) b[k] = now.v;
+  }
+  const out = input.match(/(?:להוסיף|מוסיפ\S*|מוסיף|נוסיף|לשים|להוציא|נוציא|מוציאים)\s+(?:\S+\s+){0,2}?שולחנות[^.,]{0,12}(?:מדרכה|בחוץ|חוץ|רחוב)/);
+  if (out) {
+    if (!res.changes.includes('outdoor')) res.changes.push('outdoor');
+    if (p.outdoor !== true) { p.outdoor = true; ev.outdoor = out[0]; log.fixed.push(FIELDS.outdoor[0]); }
+    if (b.outdoor === null && /אין (שולחנות|ישיבה)[^.,]{0,10}(בחוץ|חוץ|מדרכה)/.test(input)) b.outdoor = false;
   }
 }
 // מה שלא השתנה ממשיך לחול: עובדה שנאמרה רק על צד אחד עוברת גם לצד השני
@@ -300,7 +326,7 @@ function process(mode, raw, input, known = {}, fileNames = []) {
     // ה-AI קורא לפעמים לצביעה "שינוי בתכנית". שטח, תכנית ובעלות נחשבים רק כשנאמרו
     const b = res.before, p = res.profile, areaMoved = b.area_m2 !== null && p.area_m2 !== null && b.area_m2 !== p.area_m2;
     res.changes = [...new Set(res.changes.map(c => c === 'layout' && !res.cue.layout || c === 'owner' && !res.cue.owner || c === 'area' && !res.cue.area && !areaMoved ? 'other' : c))];
-    if (!res.newFood) carry(res); res.ai = res.changes; }
+    if (!res.newFood) { readChange(res, input); carry(res); } res.ai = res.changes; }
   for (const k in known) if (known[k] !== null) { res.profile[k] = known[k]; res.evidence[k] = 'מהשאלון'; for (const x of ['dropped', 'fixed']) log[x] = log[x].filter(l => l !== FIELDS[k][0]); }
   if (known.area_m2 != null) delete res.areas;
   if (mode === 'desk') {
