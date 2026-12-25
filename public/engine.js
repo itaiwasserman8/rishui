@@ -196,6 +196,9 @@ function refine(res, raw, input, mode, log) {
     // סושי בלי פירוט: לא כן ולא לא, אלא שאלה
     if (o.raw_fish === true && !rawFishIn(input) || o.raw_fish === false && !NOFISH.test(input) && !/(בלי|ללא|אין|לא)\s+(\S+\s+){0,3}(נא|סושי|סשימי)/.test(input)) { if (o === p) drop(p, 'raw_fish'); else o.raw_fish = null; }
   }
+  // "28 מקומות בפנים ו-10 בחוץ": סוכמים, כי הדרישות הן לפי כל המקומות יחד
+  const inOut = String(input).match(/(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?\s+בפנים\s*,?\s*ו?(?:עוד\s+)?-?\s*(\d{1,3})\s*(?:מקומות|כי?סאות)?(?:\s+ישיבה)?\s+(?:בחוץ|על המדרכה)/);
+  if (one && inOut && !/בסך הכו?ל|סה["״]?כ/.test(input)) set('seats', Number(inOut[1]) + Number(inOut[2]), inOut[0]);
   const none = String(input).match(NOSEATS)?.[0];
   if (none) {
     if (one ? p.seats === null : raw.profile?.seats === 0) set('seats', 0, none);
@@ -254,6 +257,8 @@ function readChange(res, input) {
     if (k === 'area_m2' && areasIn(input).length > 2) continue;
     if (after && (p[k] === null || now && p[k] === now.v && now.v !== after.v)) { p[k] = after.v; ev[k] = after.q; log.fixed.push(FIELDS[k][0]); log.dropped = log.dropped.filter(l => l !== FIELDS[k][0]); if (!res.changes.includes(k === 'seats' ? 'outdoor' : 'area') && k === 'area_m2') res.changes.push('area'); }
     if (after && now && b[k] === null && now.v !== after.v) b[k] = now.v;
+    // נאמר מספר אחד בלבד: הוא נכון גם להיום וגם לאחרי
+    if (!after && now && !(k === 'area_m2' && res.cue.area)) { if (b[k] === null && p[k] === now.v) b[k] = now.v; else if (p[k] === null && b[k] === now.v) { p[k] = now.v; ev[k] = now.q; } }
   }
   const out = input.match(/(?:להוסיף|מוסיפ\S*|מוסיף|נוסיף|לשים|להוציא|נוציא|מוציאים)\s+(?:\S+\s+){0,2}?שולחנות[^.,]{0,12}(?:מדרכה|בחוץ|חוץ|רחוב)/);
   if (out) {
@@ -375,7 +380,7 @@ function planSigner(input) {
   let best = null;
   for (const x of sentences(input)) for (const m of x.matchAll(/ת(?:ו)?כנית(?!\s*ה?בטיחות)/g)) {
     const seg = x.slice(m.index).split(/,(?!\s*(?:ה?חתומ|שחתמ|חתמ|ש?הכינ))/)[0], after = seg.replace(/[״”“"]/g, '');
-    if (/(לא|טרם|בלי|ללא|אינה)\s+(נ?חתו?מ|חתימ)/.test(after)) return { s: 'unsigned' };
+    if (/(לא|טרם|בלי|ללא|אינה)\s+(נ?חתו?[מם]|חתימ)/.test(after)) return { s: 'unsigned' };
     if (/חתמתי|חתמנו|חתומה? על ידי[ינ]ו?(?![א-ת])/.test(after)) return { s: 'defect', who: 'מגיש הבקשה' };
     let who = after.match(/(?:על[ -]ידי|עי|ע['׳’]י|בידי|בחתימת|בחתימה של|מטעם|שהכי(?:ן|נה)|שער(?:ך|כה)|שציירה?|ששרטטה?|חתמה? עליה|עם חתימת|חתימה של)\s+(.+)$/)?.[1];
     who ??= x.slice(0, m.index).match(/(\S+(?:\s+\S+)?)\s+חתמ(?:ה|ו)?\s+על\s+ה?$/)?.[1];
