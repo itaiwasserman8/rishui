@@ -20,7 +20,7 @@ const DAIRY_NOTE = {
 
 const and3 = (a, b) => a === false || b === false ? false : a === null || b === null ? null : true;
 const yes = v => v === true ? true : v === false ? false : null;
-const pax = p => p.people ?? p.seats ?? null;
+const pax = p => p.people != null && p.seats != null ? Math.max(p.people, p.seats) : p.people ?? p.seats ?? null; // תפוסה לא יכולה להיות קטנה ממספר המקומות
 const le = (v, n) => v == null ? null : v <= n;
 const gt = (v, n) => v == null ? null : v > n;
 const isA = p => yes(p.meat_fish);

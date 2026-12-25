@@ -18,7 +18,8 @@ try { const o = JSON.parse(sessionStorage.getItem('rb') || '{}'); for (const k i
 // היסטוריית ההרצות נשמרת בדפדפן הזה. להעברה הלאה יש כפתור העתקה בלשונית ״בדיקות״.
 const RUNS = 'rb-runs';
 try { state.tests.past = JSON.parse(localStorage.getItem(RUNS) || '[]'); } catch {}
-if (state.tests.past?.[0]) state.tests.rows = Object.fromEntries(state.tests.past[0].rows.map(r => [r.id, r]));
+// תוצאות מוצגות רק אם הן של הגרסה הנוכחית. אחרת מוצגת ההרצה שנשמרה עם הגרסה
+if (state.tests.past?.[0]?.version === PROMPT_VERSION) state.tests.rows = Object.fromEntries(state.tests.past[0].rows.map(r => [r.id, r]));
 
 async function ai(body, onText, signal) {
   const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
@@ -51,7 +52,7 @@ async function addFiles(list) {
 }
 function drawFiles() {
   const el = $('#files'), s = state.desk; if (!el) return;
-  el.innerHTML = `${(s.files || []).map((f, i) => `<li><span>${esc(f.name)}</span><button type="button" class="ghost" data-rm="${i}" aria-label="הסרת ${esc(f.name)}">הסרה</button></li>`).join('')}${s.ferr ? `<li class="msg">${esc(s.ferr)}</li>` : ''}`;
+  el.innerHTML = `${(s.files || []).map((f, i) => `<li><span>${esc(f.name)}</span><button type="button" class="ghost" data-rm="${i}" aria-label="הסרת ${esc(f.name)}">הסרה</button></li>`).join('')}${s.ferr ? `<li class="msg">${esc(s.ferr)}</li>` : ''}${s.stale?.length ? `<li class="msg" id="stale" role="alert"><span><b>${s.stale.length === 1 ? `הקובץ ${esc(s.stale[0])} צורף לפנייה הקודמת.` : `הקבצים ${s.stale.map(esc).join(', ')} צורפו לפנייה הקודמת.`}</b> לבדוק ${s.stale.length === 1 ? 'אותו' : 'אותם'} גם מול הפנייה הזאת?</span> <button type="button" class="ghost" id="skeep">להשאיר</button> <button type="button" class="ghost" id="sdrop">להסיר</button></li>` : ''}`;
 }
 async function run(mode, input, onText, signal, known, files = []) {
   for (let n = 0; ; n++) {
@@ -76,10 +77,11 @@ const reqHTML = (r, res, tick) => `<div class="req${res.done?.[r.id] ? ' ok' : '
 const group = (t, rows, res) => rows.length ? `<h3 class="grp">${t} <b>${rows.length}</b></h3>${rows.map(r => reqHTML(r, res)).join('')}` : '';
 const factsHTML = res => {
   const keys = Object.keys(FIELDS).filter(k => res.profile[k] !== null || ['area_m2', 'seats', 'meat_fish', 'cooking'].includes(k));
-  return `<h3 class="grp">מה הבנו</h3><p class="sub">טעות? תקנו כאן, והרשימה תתעדכן מיד.</p><div class="facts">${keys.map(k => {
+  const ch = res.mode === 'change', was = k => { const v = res.before?.[k]; return !ch || res.newFood || v === null || v === undefined ? '' : `<small class="was">היום: ${v === true ? 'כן' : v === false ? 'לא' : v}</small>`; };
+  return `<h3 class="grp">${ch ? 'מה הבנו: המצב אחרי השינוי' : 'מה הבנו'}</h3><p class="sub">${ch ? 'מה שתכתבו כאן הוא המצב <b>אחרי השינוי</b>. המצב היום נשמר להשוואה, ומה שהשתנה מסומן ״חדש״.' : 'טעות? תקנו כאן, והרשימה תתעדכן מיד.'}</p><div class="facts">${keys.map(k => {
     const [l, t] = FIELDS[k], v = res.profile[k], q = res.manual?.[k] ? 'תוקן ידנית' : v !== null ? res.evidence?.[k] : '';
-    return `<div><label for="f-${k}">${l}</label>${t === 'num' ? `<input id="f-${k}" data-f="${k}" type="number" min="${k === 'area_m2' ? 1 : 0}" inputmode="numeric" value="${v ?? ''}" placeholder="לא נאמר"><span class="ferr" id="e-${k}" role="alert"></span>` :
-      `<select id="f-${k}" data-f="${k}"><option value="">לא נאמר</option><option value="1"${v === true ? ' selected' : ''}>כן</option><option value="0"${v === false ? ' selected' : ''}>לא</option></select>`}${q ? (res.manual?.[k] ? `<q style="quotes:none">${q}</q>` : `<q>${esc(q)}</q>`) : ''}</div>`;
+    return `<div><label for="f-${k}">${l}${ch ? ' <small>(אחרי השינוי)</small>' : ''}</label>${t === 'num' ? `<input id="f-${k}" data-f="${k}" type="number" min="${k === 'area_m2' ? 1 : 0}" inputmode="numeric" value="${v ?? ''}" placeholder="לא נאמר"><span class="ferr" id="e-${k}" role="alert"></span>` :
+      `<select id="f-${k}" data-f="${k}"><option value="">לא נאמר</option><option value="1"${v === true ? ' selected' : ''}>כן</option><option value="0"${v === false ? ' selected' : ''}>לא</option></select>`}${q ? (res.manual?.[k] ? `<q style="quotes:none">${q}</q>` : `<q>${esc(q)}</q>`) : ''}${was(k)}</div>`;
   }).join('')}</div>`;
 };
 const STAT = { present: 'צורף', missing: 'חסר', defect: 'לא תקין', unclear: 'לא ברור' };
@@ -87,13 +89,10 @@ function guardLine(l, manual) {
   l = { ...l, manual };
   const p = [];
   if (l.dropped.length) p.push(`נמחקו ${l.dropped.length} קביעות בלי ציטוט תואם (${l.dropped.map(esc).join(', ')})`);
-  if (l.added.length) p.push(`הקוד השלים ${l.added.length} פריטים שה-AI לא הסביר (${l.added.map(esc).join(', ')})`);
+  if (l.added.length) p.push(`הקוד השלים ${l.added.length} מסמכים שה-AI דילג עליהם (${l.added.map(esc).join(', ')})`);
   if (l.fixed?.length) p.push(`הקוד קרא מהטקסט ${l.fixed.map(esc).join(', ')}`);
-  if (l.numbers?.length) p.push(`הוסר הסבר עם מספר שלא תואם לעובדות (${l.numbers.map(esc).join(', ')})`);
-  if (l.manual) p.push('תיקנתם עובדה, ולכן הסיכום נכתב מחדש וההסברים של ה-AI ירדו');
+  if (l.manual) p.push('תיקנתם עובדה, והדוח חושב מחדש בלי פנייה ל-AI');
   if (l.retried) p.push('התשובה הראשונה חזרה פגומה, והבדיקה רצה שוב');
-  if (l.conflict.length) p.push(`הוסר הסבר שסתר את הבדיקה (${l.conflict.map(esc).join(', ')})`);
-  if (l.unknown.length) p.push(`נמחקו ${l.unknown.length} דרישות בלי מקור`);
   if (l.blocked) p.push('נחסם ניסוח שמבטיח אישור או פטור');
   return `<p class="guard"><b>בקרה:</b> ${p.join('. ') || 'כל העובדות נמצאו בטקסט, וכל הדרישות קושרו למקור'}.</p>`;
 }
@@ -113,7 +112,7 @@ ${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
   if (mode === 'change') {
     const ch = res.rows.filter(r => r.changed), must = ch.filter(r => r.s === 'yes'), r21 = res.rows.find(r => r.id === 'R21');
     const dn = ch.filter(r => res.done?.[r.id]).length, stay = Y.filter(r => !r.changed);
-    return `${flags}<p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : `${r21.s === 'yes' ? 'נדרשת בקשה חדשה לרישיון' : 'השינוי דורש היתר או בירור'}, ${must.length} דרישות השתנו`}, ועוד ${ch.length - must.length} לבירור</p><p>${esc(res.summary)}</p>
+    return `${flags}<p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : r21.s === 'yes' ? `נדרשת בקשה חדשה לרישיון, ${must.length} דרישות השתנו` : must.length ? `${must.length === 1 ? 'דרישה אחת השתנתה' : must.length + ' דרישות השתנו'}, וצריך לברר אם נדרשת בקשה חדשה` : 'צריך לברר אם נדרשת בקשה חדשה'}${ch.length - must.length && (res.newFood || r21.s === 'yes' || ch.length - must.length > 1) ? `, ועוד ${ch.length - must.length - (res.newFood || r21.s === 'yes' ? 0 : 1)} לבירור` : ''}</p><p>${esc(res.summary)}</p>
 <h3 class="grp">המשימות שלכם</h3><p style="margin:0">טופלו ${dn} מתוך ${ch.length}</p><div class="prog"><i style="width:${ch.length ? dn / ch.length * 100 : 0}%"></i></div>
 ${Object.entries({ 1: res.newFood ? 'לפני שמשקיעים כסף בנכס' : 'לפני שמתחילים בשינוי', 2: STAGES[2], 3: res.newFood ? STAGES[3] : 'לפני שפועלים לפי השינוי' }).map(([n, t]) => { const g = ch.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
 ${qs}${stay.length ? `<details><summary>דרישות שממשיכות לחול (${stay.length})</summary>${stay.map(r => reqHTML(r, res)).join('')}</details>` : ''}${askBox}${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
@@ -170,6 +169,12 @@ function paint(m) {
 async function go(m, text, known) {
   const s = state[m], input = text ?? $('#in-' + m).value.trim();
   if (input.length < 12) { s.error = 'כתבו לפחות משפט אחד, או בחרו דוגמה.'; s.res = null; return paint(m); }
+  // קובץ שנשאר מפנייה אחרת: שואלים לפני שבודקים, ולא מוחקים לבד
+  if (m === 'desk') {
+    const old = (s.files || []).filter(f => f.used && f.used !== input && f.keep !== input);
+    if (old.length) { s.stale = old.map(f => f.name); s.input = input; save(); drawFiles(); return $('#stale')?.scrollIntoView({ block: 'center' }); }
+    s.stale = null; for (const f of s.files || []) f.used = input; drawFiles();
+  }
   Object.assign(s, { input: text ? s.input : input, busy: true, error: '', res: null, prog: '', ctl: new AbortController() }); save(); paint(m);
   const t0 = Date.now(), tick = setInterval(() => {
     const n = Math.round((Date.now() - t0) / 1000); s.prog = `${n} שניות. בדרך כלל לוקח עד 15${n > 20 ? ', וכרגע יש עומס' : ''}.`;
@@ -184,17 +189,17 @@ const pack = r => r && JSON.stringify({ ...r, rows: undefined, asking: false });
 const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res } = state[k]; return [k, { input, wiz, step, free, view: view && !!res, res: pack(res) }]; })) })); } catch {} };
 
 function drawTests() {
-  const T = state.tests, ALL = [...CASES, ...FIXES], rows = ALL.map(c => T.rows[c.id] || RECORDED?.rows.find(r => r.id === c.id)), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
+  const T = state.tests, ALL = [...CASES, ...FIXES], rows = ALL.map(c => T.rows[c.id] || !T.running && !Object.keys(T.rows).length && RECORDED?.version === PROMPT_VERSION && RECORDED.rows.find(r => r.id === c.id) || null), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
   const past = (T.past || []).slice(0, 8);
   main.innerHTML = `<h2>${ALL.length} בדיקות</h2><p class="sub">${CASES.length} בדיקות רצות מול ה-AI. ${FIXES.length} בדיקות של תיקונים רצות בלי AI: מזינים לבקרה תשובה שגויה ובודקים שהקוד מתקן. התוצאה נבדקת בקוד מול מה שציפינו מראש, וגם כישלון נשמר.</p>
-<p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : (past[0] && past[0].version !== PROMPT_VERSION && !T.running ? `אלה תוצאות ${esc(past[0].version)}, לפי הבדיקות שהיו אז. גרסה ${PROMPT_VERSION} עוד לא הורצה.` : `הגדרת תפקיד ${PROMPT_VERSION}`)}</p>
-<div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${T.running ? '' : `<button class="ghost" id="runfix">רק התיקונים, בלי AI</button><button class="ghost" id="runlive">התיקונים מול ה-AI (${FIXES.filter(c => c.live).length} פניות)</button>`}${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
+<p class="score">${done.length ? `${pass} מתוך ${done.length} עברו` : 'עדיין לא הורץ'}</p><p class="sub">${T.note ? esc(T.note) : !Object.keys(T.rows).length && RECORDED?.version === PROMPT_VERSION ? `גרסה ${PROMPT_VERSION}, הרצה מיום ${esc(new Date(RECORDED.at).toLocaleDateString('he-IL'))}. אפשר להריץ שוב מכאן.` : `גרסה ${PROMPT_VERSION}`}</p>
+<div class="row" style="margin-bottom:18px"><button class="go" id="runall"${T.running ? ' disabled' : ''}>${T.running ? 'מריץ' : 'הרצת כל הבדיקות'}</button>${T.running ? '' : `<button class="ghost" id="runfix">רק התיקונים, בלי AI</button><button class="ghost" id="runlive">כל התיקונים מול ה-AI (${FIXES.filter(c => c.live).length} פניות)</button><button class="ghost" id="runlast">הסבב האחרון מול ה-AI (${FIXES.filter(c => c.live && c.id[0] === 'G').length} פניות)</button>`}${past.length && !T.running ? '<button class="ghost" id="copyt">העתקת התוצאות</button>' : ''}</div>
 <table class="stack"><thead><tr><th>מסך</th><th>מקרה</th><th>ציפינו</th><th>יצא בפועל</th><th>עבר?</th></tr></thead><tbody>${ALL.map((c, i) => { const r = rows[i]; return `<tr><td>${MODES[c.mode].tab}</td><td><b>${esc(c.name)}</b><br><span class="src">${esc(c.kind)}</span>${c.live && !T.running ? `<br><button class="ghost" data-one="${c.id}">מול ה-AI</button>` : ''}</td><td>${esc(c.expect)}</td><td>${T.now === c.id ? 'רץ עכשיו' : r ? (r.live ? '<b>מול ה-AI:</b> ' : '') + esc(r.actual) : ''}</td><td class="${r ? r.pass ? 's-present' : 's-missing' : ''}">${r ? r.pass ? 'עבר' : 'נכשל' : ''}</td></tr>`; }).join('')}</tbody></table>
 ${past.length ? `<h3 class="grp">הרצות קודמות</h3><ul>${past.map(p => `<li>${esc(new Date(p.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}: ${p.rows.filter(r => r.pass).length} מתוך ${p.rows.length}, גרסה ${esc(p.version)}${p.rows[0]?.model ? `, ${esc([...new Set(p.rows.map(r => r.model))].join(' + '))}` : ''}</li>`).join('')}</ul>` : ''}`;
 }
-// kind: all = 11 מול ה-AI ו-13 בלי, fix = התיקונים בלי AI, live = התיקונים מול ה-AI. בין פניות ל-AI מחכים 6 שניות
+// kind: all = הבדיקות מול ה-AI ואחריהן התיקונים בלי AI, fix = התיקונים בלי AI, live = התיקונים מול ה-AI. בין פניות ל-AI מחכים 6 שניות
 async function runAll(kind = 'all') {
-  const T = state.tests, list = kind === 'all' ? [...CASES, ...FIXES] : kind === 'fix' ? FIXES : FIXES.filter(c => c.live && (kind === 'live' || c.id === kind));
+  const T = state.tests, list = kind === 'all' ? [...CASES, ...FIXES] : kind === 'fix' ? FIXES : FIXES.filter(c => c.live && (kind === 'live' || kind === 'last' && c.id[0] === 'G' || c.id === kind));
   T.running = true; if (kind === 'all') T.rows = {}; const rows = []; let last = 0;
   for (const c of list) {
     const viaAI = !c.raw || !['all', 'fix'].includes(kind);
@@ -218,9 +223,9 @@ async function runAll(kind = 'all') {
     r.live = viaAI && !!c.raw; r.sec = Math.round((Date.now() - t0) / 1000); r.model = viaAI ? state.model : 'בלי AI'; rows.push(r); T.rows[c.id] = r;
   }
   T.running = false; T.now = null;
-  if (kind !== 'all' && rows.length === list.length) T.note = `${kind === 'fix' ? 'התיקונים, בלי AI' : kind === 'live' ? 'התיקונים מול ה-AI' : list[0].name}: ${rows.filter(r => r.pass).length} מתוך ${rows.length} עברו`;
+  if (kind !== 'all' && rows.length === list.length) T.note = `${kind === 'fix' ? 'התיקונים, בלי AI' : kind === 'live' ? 'כל התיקונים מול ה-AI' : kind === 'last' ? 'הסבב האחרון מול ה-AI' : list[0].name}: ${rows.filter(r => r.pass).length} מתוך ${rows.length} עברו`;
   if (kind === 'all' && rows.length === list.length) {
-    T.note = `הגדרת תפקיד ${PROMPT_VERSION}`;
+    T.note = `גרסה ${PROMPT_VERSION}`;
     const rec = { at: new Date().toISOString(), version: PROMPT_VERSION, rows }; T.past = [rec, ...(T.past || [])];
     try { localStorage.setItem(RUNS, JSON.stringify(T.past.slice(0, 5))); T.note += '. ההרצה נשמרה בדפדפן הזה'; } catch {}
   }
@@ -228,8 +233,8 @@ async function runAll(kind = 'all') {
 }
 function drawRules() {
   main.innerHTML = `<h2>מה משותף לכל המסכים</h2><p class="sub">בסיס ידע אחד, הגדרת תפקיד אחת ובקרה אחת. מסך שמתעדכן כאן מתעדכן בכולם.</p>
-<div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מסביר למה דרישה חלה דווקא על העסק הזה</li><li>מזהה מסמכים ומנסח טיוטות ושאלות</li></ul></div>
-<div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
+<div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מזהה מסמכים, חתימות ומספרים בקבצים</li><li>מנסח טיוטת תשובה ועונה על שאלות המשך</li></ul></div>
+<div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ההסברים, השאלות והסיכום נכתבים בקוד, מאותן עובדות</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
 <div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
 <p class="sub">הרעיון של שאלון ודוח אישי נשען על <a href="https://rishui.a-impact.co.il/" target="_blank" rel="noopener">מערכת קיימת לרישוי עסקים</a>. מסכי השינוי והדלפק, הבקרה והבדיקות נבנו לפרויקט הזה.</p><h3 class="grp">מקורות</h3><ul>${Object.values(SOURCES).map(s => `<li><a href="${s.url}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${s.date}</li>`).join('')}</ul>
 <h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3><div class="req"><h3>${esc(DAIRY_NOTE.t)}<span class="tag">הבהרה</span></h3>${noteHTML({ ...DAIRY_NOTE, t: '' })}</div>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
@@ -258,9 +263,11 @@ document.addEventListener('click', async e => {
   else if (b.id === 'runall') runAll();
   else if (b.id === 'runfix') runAll('fix');
   else if (b.id === 'runlive') runAll('live');
+  else if (b.id === 'runlast') runAll('last');
   else if (b.dataset.one) runAll(b.dataset.one);
-  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { state.desk.files = []; state.desk.ferr = ''; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
-  else if (b.dataset.rm) { state.desk.files.splice(+b.dataset.rm, 1); drawFiles(); }
+  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { state.desk.files = []; state.desk.ferr = ''; state.desk.stale = null; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.rm) { const s = state.desk, [f] = s.files.splice(+b.dataset.rm, 1); if (s.stale) s.stale = s.stale.filter(n => n !== f.name); drawFiles(); }
+  else if (b.id === 'skeep' || b.id === 'sdrop') { const s = state.desk, now = $('#in-desk').value.trim(); if (b.id === 'sdrop') s.files = s.files.filter(f => !f.used || f.used === now); else for (const f of s.files) f.keep = now; s.stale = null; drawFiles(); go('desk'); }
   else if (b.id === 'prn') print();
   else if (b.id === 'copyt') { try { await navigator.clipboard.writeText(JSON.stringify(state.tests.past[0])); b.textContent = 'הועתק'; } catch { b.textContent = 'ההעתקה נחסמה'; } }
   else if (b.id === 'copyd' || b.id === 'copyr') {
