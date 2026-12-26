@@ -236,7 +236,7 @@ function drawRules() {
 <div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מזהה מסמכים, חתימות ומספרים בקבצים</li><li>מנסח טיוטת תשובה ועונה על שאלות המשך</li></ul></div>
 <div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ההסברים, השאלות והסיכום נכתבים בקוד, מאותן עובדות</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
 <div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
-<p class="sub">הרעיון של שאלון ודוח אישי נשען על <a href="https://rishui.a-impact.co.il/" target="_blank" rel="noopener">מערכת קיימת לרישוי עסקים</a>. מסכי השינוי והדלפק, הבקרה והבדיקות נבנו לפרויקט הזה.</p><h3 class="grp">מקורות</h3><ul>${Object.values(SOURCES).map(s => `<li><a href="${s.url}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${s.date}</li>`).join('')}</ul>
+<h3 class="grp">מקורות</h3><ul>${Object.values(SOURCES).map(s => `<li><a href="${s.url}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${s.date}</li>`).join('')}</ul>
 <h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3><div class="req"><h3>${esc(DAIRY_NOTE.t)}<span class="tag">הבהרה</span></h3>${noteHTML({ ...DAIRY_NOTE, t: '' })}</div>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
 }
 const show = t => { state.tab = TABS[t] ? t : 'home'; draw(); scrollTo(0, 0); };
