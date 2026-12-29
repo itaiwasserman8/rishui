@@ -67,25 +67,45 @@ app.post('/api/ai', async (req, res) => {
   if (!prompt || !files) return void res.status(400).json({ code: 'bad_request' });
   if (!process.env.GEMINI_API_KEY) return void res.status(503).json({ code: 'no_key' });
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
-  let quota = 0;
-  for (const model of MODELS) {
-    if (res.destroyed) return; // המשתמש עצר
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
+  // מודל שנכשל: עוברים מיד לבא. מודל איטי: אחרי כמה שניות מפעילים גם את הבא, והתשובה התקינה הראשונה מנצחת
+  const parts = [{ text: prompt }, ...files.flatMap((f, i) => [{ text: `קובץ ${i + 1}:` }, { inlineData: f }])];
+  const stops: AbortController[] = [], wait = files.length ? 14_000 : 9_000;
+  let quota = 0, won = false;
+  const call = async (model: string) => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIMEOUT_MS); stops.push(stop);
     try {
       const out = await ai.models.generateContent({
-        model, contents: [{ role: 'user', parts: [{ text: prompt }, ...files.flatMap((f, i) => [{ text: `קובץ ${i + 1}:` }, { inlineData: f }])] }],
+        model, contents: [{ role: 'user', parts }],
         config: { abortSignal: stop.signal, ...(req.body.mode === 'ask' ? {} : { responseMimeType: 'application/json' }) }
       });
       const text = out.text || '', end = out.candidates?.[0]?.finishReason;
-      // תשובה קטועה או לא תקינה לא יוצאת מכאן: עוברים למודל הבא
+      // תשובה קטועה או לא תקינה לא יוצאת מכאן
       if (!text || (end && end !== 'STOP')) throw new Error(`incomplete answer (${end})`);
       if (req.body.mode !== 'ask') parseJSON(text);
-      return void res.setHeader('X-Model', model).type('text/plain; charset=utf-8').send(text);
+      return { model, text };
     } catch (e: any) {
-      console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status || '', String(e?.message).slice(0, 160));
+      if (!won) console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status || '', String(e?.message).slice(0, 160));
       if (e?.status === 429) quota++;
+      return null;
     } finally { clearTimeout(timer); }
-  }
+  };
+  const best = await new Promise<{ model: string; text: string } | null>(done => {
+    let next = 0, live = 0;
+    const start = () => {
+      if (won || next >= MODELS.length || res.destroyed) { if (!won && !live) done(null); return; }
+      const mine = ++next; live++;
+      const slow = setTimeout(() => { if (next === mine) start(); }, wait);
+      call(MODELS[mine - 1]).then(r => {
+        clearTimeout(slow); live--;
+        if (won) return;
+        if (r) { won = true; done(r); } else if (next === mine) start(); else if (!live) start();
+      });
+    };
+    start();
+  });
+  stops.forEach(s => s.abort());
+  if (res.destroyed) return; // המשתמש עצר
+  if (best) return void res.setHeader('X-Model', best.model).type('text/plain; charset=utf-8').send(best.text);
   res.status(quota === MODELS.length ? 429 : 502).json({ code: quota === MODELS.length ? 'rate_limited' : 'upstream' });
 });
 app.get('/api/health', (_req, res) => void res.json({ ok: true, models: MODELS, key: !!process.env.GEMINI_API_KEY }));
