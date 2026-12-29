@@ -15,6 +15,14 @@ try { const o = JSON.parse(sessionStorage.getItem('rb') || '{}'); for (const k i
     if (res) { const r = JSON.parse(res); if (r.scope !== 'out') finish(r); else r.rows = []; state[k].res = r; }
   } } catch {}
 
+// תיקים נשמרים בדפדפן הזה בלבד. תוכן הקבצים לא נשמר, רק השם שלהם ומה שנמצא בהם
+const CASES_KEY = 'rb-cases', D = state.desk; D.cases = [];
+try { for (const c of JSON.parse(localStorage.getItem(CASES_KEY) || '[]')) { finish(c.res); D.cases.push(c); } } catch {}
+const caseNow = () => D.cases.find(c => c.id === D.cid);
+if (caseNow()) D.res = caseNow().res; else { D.cid = null; if (D.dv === 'case') D.dv = 'list'; }
+const saveCases = () => { try { localStorage.setItem(CASES_KEY, JSON.stringify(D.cases.map(c => ({ ...c, res: { ...c.res, rows: undefined } })))); D.nosave = false; } catch { D.nosave = true; } };
+const when = t => new Date(t).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 // היסטוריית ההרצות נשמרת בדפדפן הזה. להעברה הלאה יש כפתור העתקה בלשונית ״בדיקות״.
 const RUNS = 'rb-runs';
 try { state.tests.past = JSON.parse(localStorage.getItem(RUNS) || '[]'); } catch {}
@@ -54,16 +62,16 @@ function drawFiles() {
   const el = $('#files'), s = state.desk; if (!el) return;
   el.innerHTML = `${(s.files || []).map((f, i) => `<li><span>${esc(f.name)}</span><button type="button" class="ghost" data-rm="${i}" aria-label="הסרת ${esc(f.name)}">הסרה</button></li>`).join('')}${s.ferr ? `<li class="msg">${esc(s.ferr)}</li>` : ''}${s.stale?.length ? `<li class="msg" id="stale" role="alert"><span><b>${s.stale.length === 1 ? `הקובץ ${esc(s.stale[0])} צורף לפנייה הקודמת.` : `הקבצים ${s.stale.map(esc).join(', ')} צורפו לפנייה הקודמת.`}</b> לבדוק ${s.stale.length === 1 ? 'אותו' : 'אותם'} גם מול הפנייה הזאת?</span> <button type="button" class="ghost" id="skeep">להשאיר</button> <button type="button" class="ghost" id="sdrop">להסיר</button></li>` : ''}`;
 }
-async function run(mode, input, onText, signal, known, files = []) {
+async function run(mode, input, onText, signal, known, files = [], follow = null) {
   for (let n = 0; ; n++) {
     let text;
     // Google לא ענה: מחכים 4 שניות ומנסים שוב לבד, פעם אחת. עצירה של המשתמש או מכסה שנגמרה לא חוזרות
-    for (let k = 0; ; k++) try { text = await ai({ mode, input, ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal); break; } catch (e) {
+    for (let k = 0; ; k++) try { text = await ai({ mode, input, ...(follow ? { follow: true } : {}), ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal); break; } catch (e) {
       if (k || e?.code !== 'upstream') throw e;
       await new Promise((ok, no) => { const t = setTimeout(ok, 4000); signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('stopped', 'AbortError')); }, { once: true }); });
     }
     let raw; try { raw = parseJSON(text); } catch { console.error('bad json', text.length, text.slice(-120)); if (n) throw { code: 'bad_json' }; continue; }
-    const res = process(mode, raw, input, known, files.map(f => f.name)); if (n) res.log.retried = true;
+    const res = process(mode, raw, input, known, files.map(f => f.name), follow); if (n) res.log.retried = true;
     return res;
   }
 }
@@ -96,6 +104,8 @@ function guardLine(l, manual) {
   if (l.blocked) p.push('נחסם ניסוח שמבטיח אישור או פטור');
   return `<p class="guard"><b>בקרה:</b> ${p.join('. ') || 'כל העובדות נמצאו בטקסט, וכל הדרישות קושרו למקור'}.</p>`;
 }
+const moveHTML = c => `<div class="move" id="move"><h3 class="grp" style="margin-top:0">העברת התיק</h3>${c.moved ? '<p class="s-present">התיק הועבר לבדיקה מקצועית.</p><p class="sub" style="margin:0">זה לא אישור רישיון. את ההחלטה מקבלים הגורמים המוסמכים.</p>'
+  : `<p class="sub">הקוד מעביר תיק רק כשכל המסמכים צורפו, אין סתירות והמכתב אושר.</p><button class="go" id="mv">העברה לבדיקה מקצועית</button>${D.block?.length ? `<div class="msg" role="alert" style="margin:12px 0 0"><b>ההעברה נעצרה.</b> קודם צריך לסגור:<ul>${D.block.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`}</div>`;
 function resultHTML(mode, res) {
   if (res.scope === 'out') return `<p class="verdict">זה מחוץ לתחום של המערכת</p><p>${esc(res.scope_reason)}</p><p class="sub">אנחנו מכסים רק בתי קפה ומסעדות בתל אביב-יפו, ולא ממציאים תשובות לשאר.</p>`;
   const Y = res.rows.filter(r => r.s === 'yes'), A = res.rows.filter(r => r.s === 'ask'), N = res.rows.filter(r => r.s === 'no');
@@ -104,9 +114,10 @@ function resultHTML(mode, res) {
   const askBox = `<section class="chat"><h2>שאלו על העסק שלכם</h2><p class="sub">התשובות נשענות רק על הדרישות שבדוח. בלי מקור, אין תשובה.</p><div data-log aria-live="polite">${(res.chat || []).map(chatHTML).join('')}</div>${res.chat?.length ? '' : `<div class="topics">${(mode === 'open' ? ['מה הכי דחוף לברר לפני חתימה?', 'כמה זמן ייקח לקבל היתר?', 'מה ישתנה אם אוסיף בשר לתפריט?'] : ['מה עושים קודם?', 'אילו מסמכים צריך להכין מחדש?']).map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form data-ask class="row"><input id="q-${mode}" aria-label="שאלה על העסק" autocomplete="off" placeholder="כתבו שאלה"><button class="go">שליחה</button></form></section>`;
   if (mode === 'desk') {
     const need = res.docs.filter(d => d.need !== 'no'), bad = need.filter(d => d.s !== 'present'), order = { defect: 0, missing: 1, unclear: 2, present: 3 };
-    return `${flags}<p class="verdict">${bad.length ? `${bad.length} מתוך ${need.length} מסמכים דורשים טיפול` : `כל ${need.length} המסמכים צורפו. אפשר להעביר לבדיקת עובדת`}</p><p>${esc(res.summary)}</p>${(res.mismatch || []).map(x => `<p class="msg"><b>פער בנתונים:</b> בקובץ ${esc(x.file)} כתוב ${x.inFile} ${x.label}, ו${x.fixed ? 'בנתון שתיקנתם' : 'בפנייה'} ${x.inMail} ${x.label}.</p>`).join('')}${(res.files || []).some(f => !f.type) ? `<p class="msg">לא זוהה: ${res.files.filter(f => !f.type).map(f => esc(f.name)).join(', ')}. צריך לפתוח ולבדוק ידנית.</p>` : ''}
-<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${STAT[d.s]}</td><td>${d.file ? `<b>${esc(d.file)}</b><br>` : ''}${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
-${qs}${res.draft ? `<div class="draft"><h3 class="grp" style="margin-top:0">טיוטת תשובה</h3><textarea id="draft" aria-label="טיוטת תשובה">${esc(res.draft)}</textarea>${res.staleDraft ? '<p class="msg">תיקנתם עובדה אחרי שערכתם את הטיוטה. בדקו שהיא עדיין נכונה.</p>' : ''}<label class="chk"><input type="checkbox" id="okd"> קראתי, בדקתי מול התיק ואני מאשרת את הנוסח</label><button class="go" id="copyd" disabled>העתקה לשליחה</button> <span class="src">המערכת לא שולחת בעצמה ולא מאשרת בקשות.</span></div>` : ''}
+    const c = caseNow()?.res === res ? caseNow() : null, sent = c?.sent && c.sent.text === res.draft, dl = c && res.diff ? diffLines(res.diff) : null;
+    return `${flags}${c && D.dv !== 'case' ? `<p class="note">${D.nosave ? 'לא הצלחנו לשמור את התיק בדפדפן הזה.' : `נשמר כתיק ${c.id}. כשתגיע השלמה מהמבקש, פותחים אותו ובודקים שוב.`} <button class="ghost" data-open="${c.id}">פתיחת התיק</button></p>` : ''}${dl ? `<div class="note" id="diff"><b>${dl.length ? 'מה השתנה בהשלמה האחרונה' : 'ההשלמה האחרונה לא שינתה דבר בתיק'}</b>${dl.length ? `<ul>${dl.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}<p class="verdict">${bad.length ? `${bad.length === 1 ? `מסמך אחד מתוך ${need.length} דורש` : `${bad.length} מתוך ${need.length} מסמכים דורשים`} טיפול` : `כל ${need.length} המסמכים צורפו${res.mismatch?.length ? ', אבל יש פער בנתונים' : ''}`}</p><p>${esc(res.summary)}</p>${(res.mismatch || []).map(x => `<p class="msg"><b>פער בנתונים:</b> בקובץ ${esc(x.file)} כתוב ${x.inFile} ${x.label}, ו${x.fixed ? 'בנתון שתיקנתם' : 'בפנייה'} ${x.inMail} ${x.label}.</p>`).join('')}${(res.files || []).some(f => !f.type) ? `<p class="msg">לא זוהה: ${res.files.filter(f => !f.type).map(f => esc(f.name)).join(', ')}. צריך לפתוח ולבדוק ידנית.</p>` : ''}
+<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${c ? `<select data-doc="${d.id}" class="s-${d.s}" aria-label="מצב: ${esc(d.t)}">${Object.entries(STAT).map(([k, l]) => `<option value="${k}"${k === d.s ? ' selected' : ''}>${l}</option>`).join('')}</select>` : STAT[d.s]}</td><td>${d.file ? `<b>${esc(d.file)}</b><br>` : ''}${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
+${qs}${res.draft ? `<div class="draft"><h3 class="grp" style="margin-top:0">טיוטת תשובה</h3><textarea id="draft" aria-label="טיוטת תשובה">${esc(res.draft)}</textarea>${res.staleDraft ? '<p class="msg">תיקנתם עובדה אחרי שערכתם את הטיוטה. בדקו שהיא עדיין נכונה.</p>' : ''}<div id="abox"${sent ? ' hidden' : ''}><label class="chk"><input type="checkbox" id="okd"> קראתי, בדקתי מול התיק ואני מאשרת את הנוסח</label><button class="go" id="appr" disabled>אישור המכתב</button> <span class="src">רק אחרי אישור אפשר להעתיק ולשלוח.</span></div><div id="sbox" tabindex="-1"${sent ? '' : ' hidden'}><p class="s-present">אושר${sent ? ` ב-${when(c.sent.at)}` : ''}</p><button class="go" id="copyd">העתקה לשליחה</button> <span class="src">המערכת לא שולחת בעצמה.</span></div><p class="ferr" id="aerr" role="alert"></p></div>` : ''}${c && D.dv === 'case' ? moveHTML(c) : ''}
 ${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
   }
   if (mode === 'change') {
@@ -128,7 +139,7 @@ ${qs}<details><summary>נבדק ולא חל (${N.length})</summary><p>${N.map(r 
 const chatHTML = c => `<p class="q">${esc(c.q)}</p><div class="a">${c.old ? '<p class="src">התשובה הוסרה כי תיקנתם עובדה מאז. שאלו שוב.</p>' : c.html || esc(c.wait)}</div>`;
 function drawHome() {
   main.innerHTML = `<section class="hero"><div class="w"><h1>יודעים מה צריך, לפני שמתחילים</h1><p class="lead">בית קפה או מסעדה קטנה בתל אביב-יפו? המערכת קוראת מה שאתם מספרים, בודקת מול ${RULES.length} דרישות ומראה מה חל עליכם, למה ולפי איזה מסמך.</p>
-<div class="doors"><button data-tab="open"><b>פותחים עסק</b>שישה צעדים קצרים, ובסוף רשימת משימות לפי סדר.<span>להתחיל</span></button><button data-tab="change"><b>משנים עסק קיים</b>תפריט, שטח, שעות או שולחנות בחוץ: מה זה מפעיל?<span>לבדוק שינוי</span></button><button data-tab="desk"><b>עובדים במחלקת רישוי</b>מה צורף לפנייה, מה חסר, וטיוטת תשובה לאישור.<span>לבדוק פנייה</span></button></div></div></section>
+<div class="doors"><button data-tab="open"><b>פותחים עסק</b>שישה צעדים קצרים, ובסוף רשימת משימות לפי סדר.<span>להתחיל</span></button><button data-tab="change"><b>משנים עסק קיים</b>תפריט, שטח, שעות או שולחנות בחוץ: מה זה מפעיל?<span>לבדוק שינוי</span></button><button data-tab="desk"><b>עובדים במחלקת רישוי</b>תיק לכל פנייה: מה צורף, מה חסר, ומה השתנה כשהגיעה השלמה.<span>לבדוק פנייה</span></button></div></div></section>
 <div class="flow"><div><h3>ה-AI מקשיב</h3><p>הופך את המילים שלכם לעובדות, ומראה מאיזה משפט לקח כל אחת.</p></div><div><h3>הקוד בודק אותו</h3><p>עובדה בלי ציטוט נמחקת. כל הדרישות נבדקות, גם אם ה-AI שכח אחת.</p></div><div><h3>אתם מחליטים</h3><p>כל עובדה ניתנת לתיקון. כשהמקורות סותרים או חסר מידע, זה כתוב, ולא מנחשים.</p></div></div>`;
 }
 function drawWiz() {
@@ -143,6 +154,25 @@ function drawWizOut() {
   main.innerHTML = `<div class="row" style="margin:0 0 18px"><button class="ghost" id="wedit">חזרה לשאלון</button><button class="ghost" id="stop" hidden>עצירה</button><button class="ghost" id="wnew">עסק אחר</button><button id="go" hidden></button></div><section id="out" aria-live="polite" style="max-width:860px"></section>`;
   paint('open');
 }
+const stTag = c => { const s = caseState(c); return `<span class="st st-${s}">${CASESTATE[s]}</span>`; };
+const dropHTML = `<div class="drop" id="drop"><label class="ghost" for="fin">צירוף מסמכים</label><input id="fin" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><span class="src">או גרירה לכאן. PDF או תמונה, עד ${MAX_FILES}. רק מסמכים מומצאים: הקבצים נשלחים ל-Gemini, ובמסלול החינמי גוגל עשויה להשתמש בהם.</span><ul id="files"></ul></div>`;
+const deskSeg = () => `<div class="seg"><button aria-pressed="${D.dv !== 'list' && D.dv !== 'case'}" data-dv="new">פנייה חדשה</button><button aria-pressed="${D.dv === 'list' || D.dv === 'case'}" data-dv="list">תיקים (${D.cases.length})</button></div>`;
+function drawList() {
+  const order = { check: 0, ready: 1, wait: 2, moved: 3 }, list = [...D.cases].sort((a, b) => order[caseState(a)] - order[caseState(b)] || b.log.at(-1).at - a.log.at(-1).at);
+  main.innerHTML = `${deskSeg()}<h2>התיקים</h2><p class="sub">מה שמחכה לך מופיע ראשון. התיקים נשמרים רק בדפדפן הזה.</p>${list.length ? `<table class="stack"><thead><tr><th>תיק</th><th>מצב</th><th>מה פתוח</th><th>עדכון אחרון</th><th></th></tr></thead><tbody>${list.map(c => { const o = openDocs(c.res).length; return `<tr><td><b>${esc(c.name)}</b><br><span class="src">תיק ${c.id}</span></td><td>${stTag(c)}</td><td>${o ? `${o === 1 ? 'מסמך אחד' : o + ' מסמכים'}` : 'כל המסמכים צורפו'}</td><td>${esc(c.log.at(-1).t)}<br><span class="src">${when(c.log.at(-1).at)}</span></td><td><button class="ghost" data-open="${c.id}">פתיחה</button></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty"><b>עוד אין תיקים</b><p style="margin:6px 0 0">בודקים פנייה חדשה, והיא נשמרת כאן כתיק.</p></div>'}`;
+}
+function drawCase() {
+  const c = caseNow(), src = CASES.find(x => x.input === c.input), n = c.log.filter(l => l.t === 'התקבלה השלמה').length, eg = src?.next?.[n];
+  main.innerHTML = `${deskSeg()}<div class="two case"><section><p class="sub" style="margin:0">תיק ${c.id}</p><h2>${esc(c.name)}</h2><p id="cst">${stTag(c)}</p>
+<label for="in-desk" style="font-weight:700">הגיעה השלמה מהמבקש?</label><p class="sub">מדביקים רק את ההודעה החדשה. מה שכבר התקבל נשמר.</p>
+<textarea id="in-desk" maxlength="4000" style="min-height:130px">${esc(D.finput ?? '')}</textarea>${dropHTML}<p class="ferr" id="cerr" role="alert"></p>
+<div class="row"><button class="go" id="go">בדיקה חוזרת</button><button class="ghost" id="stop" hidden>עצירה</button></div>
+${eg ? `<div class="eg"><p>או נסו דוגמה</p><button data-next="${n}">${esc(eg.name)}</button></div>` : ''}
+</section><section id="out" aria-live="polite"></section><section><h3 class="grp" style="margin-top:0">מה קרה בתיק</h3><ol class="log" id="log"></ol><button class="ghost" id="cdel">${D.del ? 'למחוק לתמיד?' : 'מחיקת התיק'}</button></section></div>`;
+  paint('desk'); drawFiles();
+}
+const logHTML = c => c.log.map(l => `<li><b>${esc(l.t)}</b> <span class="src">${when(l.at)}</span>${l.files?.length ? `<br><span class="src">קבצים: ${l.files.map(esc).join(', ')}</span>` : ''}${l.flags ? '<br><span class="s-unclear">זוהה ניסיון להנחות את המערכת</span>' : ''}${l.list?.length ? `<ul>${l.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${l.text || l.letter ? `<details><summary>${l.letter ? 'המכתב' : 'ההודעה'}</summary><p class="pre">${esc(l.letter || l.text)}</p></details>` : ''}</li>`).reverse().join('');
+const setView = (v, id) => { if (D.busy) D.ctl?.abort(); Object.assign(D, { dv: v, files: [], ferr: '', stale: null, block: null, del: false, error: '', finput: '' }); if (id) { D.cid = id; D.res = caseNow().res; } if (v === 'new') { D.cid = null; D.res = null; D.input = ''; } save(); draw(); scrollTo(0, 0); };
 function draw() {
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${k === state.tab}">${t}</button>`).join('');
   $('#awn').hidden = state.tab === 'home';
@@ -150,23 +180,28 @@ function draw() {
   if (state.tab === 'open' && !state.open.free) return state.open.view ? drawWizOut() : drawWiz();
   if (state.tab === 'tests') return drawTests();
   if (state.tab === 'rules') return drawRules();
+  if (state.tab === 'desk' && D.dv === 'list') return drawList();
+  if (state.tab === 'desk' && D.dv === 'case') return caseNow() ? drawCase() : (D.dv = 'list', drawList());
   const m = state.tab, M = MODES[m], s = state[m];
-  main.innerHTML = `<div class="two"><section>${m === 'open' ? '<div class="seg"><button aria-pressed="false" data-free="0">שאלון</button><button aria-pressed="true">לכתוב חופשי</button></div>' : ''}<h2>${M.h}</h2><p class="sub">${M.sub}</p>
-<textarea id="in-${m}" maxlength="4000" aria-label="${M.h}">${esc(s.input ?? '')}</textarea>${m === 'desk' ? `<div class="drop" id="drop"><label class="ghost" for="fin">צירוף מסמכים</label><input id="fin" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><span class="src">או גרירה לכאן. PDF או תמונה, עד ${MAX_FILES}. רק מסמכים מומצאים: הקבצים נשלחים ל-Gemini, ובמסלול החינמי גוגל עשויה להשתמש בהם.</span><ul id="files"></ul></div>` : ''}
+  main.innerHTML = `${m === 'desk' ? deskSeg() : ''}<div class="two"><section>${m === 'open' ? '<div class="seg"><button aria-pressed="false" data-free="0">שאלון</button><button aria-pressed="true">לכתוב חופשי</button></div>' : ''}<h2>${M.h}</h2><p class="sub">${M.sub}</p>
+<textarea id="in-${m}" maxlength="4000" aria-label="${M.h}">${esc(s.input ?? '')}</textarea>${m === 'desk' ? dropHTML : ''}
 <div class="row"><button class="go" id="go">${M.btn}</button><button class="ghost" id="stop" hidden>עצירה</button></div>
-<div class="eg"><p>או נסו דוגמה</p>${CASES.filter(c => c.mode === m).map(c => `<button data-case="${c.id}">${esc(c.name)} <small>${esc(c.kind)}</small></button>`).join('')}</div></section>
+<div class="eg"><p>או נסו דוגמה</p>${CASES.filter(c => c.mode === m && !c.steps).map(c => `<button data-case="${c.id}">${esc(c.name)} <small>${esc(c.kind)}</small></button>`).join('')}</div></section>
 <section id="out" aria-live="polite"></section></div>`;
   paint(m); if (m === 'desk') drawFiles();
 }
 function paint(m) {
   const s = state[m], out = $('#out'); if (!out || state.tab !== m) return;
+  const inCase = m === 'desk' && s.dv === 'case' && caseNow();
   $('#go').disabled = !!s.busy; $('#stop').hidden = !s.busy;
+  if (inCase) { $('#cerr').textContent = s.error || ''; $('#cst').innerHTML = stTag(inCase); $('#log').innerHTML = logHTML(inCase); }
   out.innerHTML = s.busy ? `<div class="empty"><p class="verdict">קורא ומצליב מול ${RULES.length} דרישות</p><p id="prog">${esc(s.prog || 'מתחיל')}</p></div>`
-    : s.error ? `<p class="msg">${esc(s.error)}</p>`
+    : s.error && !inCase ? `<p class="msg">${esc(s.error)}</p>`
     : s.res ? resultHTML(m, s.res)
     : `<div class="empty"><b>מה תקבלו</b><ol>${MODES[m].get.map(x => `<li>${x}</li>`).join('')}</ol></div>`;
 }
 async function go(m, text, known) {
+  if (m === 'desk' && D.dv === 'case') return goCase();
   const s = state[m], input = text ?? $('#in-' + m).value.trim();
   if (input.length < 12) { s.error = 'כתבו לפחות משפט אחד, או בחרו דוגמה.'; s.res = null; return paint(m); }
   // קובץ שנשאר מפנייה אחרת: שואלים לפני שבודקים, ולא מוחקים לבד
@@ -182,11 +217,26 @@ async function go(m, text, known) {
   }, 1000);
   try {
     s.res = await run(m, input, null, s.ctl.signal, known, m === 'desk' ? s.files : []);
+    if (m === 'desk' && s.res.scope !== 'out') {
+      const old = D.cases.find(c => c.id === D.cid && c.input === input && c.log.length === 1), id = old?.id ?? Math.max(0, ...D.cases.map(c => c.id)) + 1;
+      if (old) D.cases = D.cases.filter(c => c !== old); D.cases.push(newCase(id, input, s.res)); D.cid = id; saveCases();
+    }
   } catch (e) { s.error = errText(e); }
-  clearInterval(tick); s.busy = false; save(); paint(m);
+  clearInterval(tick); s.busy = false; save(); if (m === 'desk' && state.tab === m) draw(); else paint(m);
+}
+async function goCase() {
+  const c = caseNow(), files = D.files || [], input = $('#in-desk').value.trim() || (files.length ? 'מצורפים קבצים להשלמת הבקשה.' : '');
+  if (input.length < 12) { D.error = 'הדביקו את ההודעה של המבקש, או צרפו קובץ.'; return paint('desk'); }
+  const ctl = new AbortController(); Object.assign(D, { finput: input, busy: true, error: '', block: null, ctl, prog: '' }); save(); paint('desk');
+  const t0 = Date.now(), tick = setInterval(() => { D.prog = `${Math.round((Date.now() - t0) / 1000)} שניות. בדרך כלל לוקח עד 15.`; const p = $('#prog'); if (p) p.textContent = D.prog; }, 1000);
+  try {
+    const next = await run('desk', input, null, ctl.signal, {}, files, { files: !!c.res.files || files.length > 0 });
+    addRound(c, input, next); saveCases(); Object.assign(D, { files: [], finput: '' });
+  } catch (e) { if (D.ctl === ctl) D.error = errText(e); }
+  clearInterval(tick); if (D.ctl !== ctl) return; D.busy = false; save(); if (state.tab === 'desk') draw();
 }
 const pack = r => r && JSON.stringify({ ...r, rows: undefined, asking: false });
-const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res } = state[k]; return [k, { input, wiz, step, free, view: view && !!res, res: pack(res) }]; })) })); } catch {} };
+const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res, cid, dv, finput } = state[k]; return [k, { input, wiz, step, free, cid, dv, finput, view: view && !!res, res: k === 'desk' && cid ? undefined : pack(res) }]; })) })); } catch {} };
 
 function drawTests() {
   const T = state.tests, ALL = [...CASES, ...FIXES], rows = ALL.map(c => T.rows[c.id] || !T.running && !Object.keys(T.rows).length && RECORDED?.version === PROMPT_VERSION && RECORDED.rows.find(r => r.id === c.id) || null), done = rows.filter(Boolean), pass = done.filter(r => r.pass).length;
@@ -207,14 +257,19 @@ async function runAll(kind = 'all') {
     if (viaAI && last) await new Promise(ok => setTimeout(ok, Math.max(0, last + 6500 - Date.now())));
     const t0 = Date.now(); let r;
     try {
-      let res = viaAI ? null : runFix(c);
-      for (let n = 0; !res; n++) try { res = await run(c.mode, c.input, null, null, {}, c.files ? await loadSamples(c.files) : []); } catch (e) {
+      let res = viaAI ? null : runFix(c), got = [];
+      // בדיקת תיק: הפנייה ואחריה כל השלמה, עם הפסקה בין הפניות ל-AI
+      const step = async (x, follow) => { const f = x.files ? await loadSamples(x.files) : [], r = await run(c.mode, x.input, null, null, {}, f, follow && { files: f.length > 0 || got.some(g => g.files) }); got.push(r); };
+      for (let n = 0; !res; n++) try {
+        while (got.length <= (c.steps?.length || 0)) { if (got.length) await new Promise(ok => setTimeout(ok, 6500)); await step(got.length ? c.steps[got.length - 1] : c, got.length > 0); }
+        res = c.steps ? buildCase(c, got) : got[0];
+      } catch (e) {
         if (e?.code !== 'rate_limited' || n === 3) throw e;
         T.note = `הגענו למכסה לדקה. ממשיך לבד בעוד חצי דקה (${rows.length} מתוך ${list.length} הושלמו)`; if (state.tab === 'tests') drawTests();
         await new Promise(ok => setTimeout(ok, 30000));
       }
       const ch = c.check(res), bad = ch.filter(x => !x[1]);
-      r = { id: c.id, pass: !bad.length, actual: bad.length ? 'לא התקיים: ' + bad.map(x => x[0]).join(', ') : ch.map(x => x[0]).join(', '), result: JSON.stringify({ ...res, rows: res.rows?.map(x => ({ id: x.id, s: x.s, changed: !!x.changed })) }) };
+      r = { id: c.id, pass: !bad.length, actual: bad.length ? 'לא התקיים: ' + bad.map(x => x[0]).join(', ') : ch.map(x => x[0]).join(', '), result: JSON.stringify({ ...res, case: undefined, rows: res.rows?.map(x => ({ id: x.id, s: x.s, changed: !!x.changed })) }) };
     } catch (e) {
       if (['no_key', 'rate_limited'].includes(e?.code)) { T.note = errText(e); break; }
       r = { id: c.id, pass: false, actual: errText(e), result: '' };
@@ -234,8 +289,8 @@ async function runAll(kind = 'all') {
 function drawRules() {
   main.innerHTML = `<h2>מה משותף לכל המסכים</h2><p class="sub">בסיס ידע אחד, הגדרת תפקיד אחת ובקרה אחת. מסך שמתעדכן כאן מתעדכן בכולם.</p>
 <div class="cols"><div><h3>מה ה-AI עושה</h3><ul><li>הופך טקסט חופשי לעובדות, עם ציטוט</li><li>מזהה מסמכים, חתימות ומספרים בקבצים</li><li>מנסח טיוטת תשובה ועונה על שאלות המשך</li></ul></div>
-<div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ההסברים, השאלות והסיכום נכתבים בקוד, מאותן עובדות</li><li>ניסוח שמבטיח אישור או פטור נחסם</li></ul></div>
-<div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
+<div><h3>מה הקוד בודק</h3><ul><li>עובדה בלי ציטוט תואם נמחקת</li><li>כל ${RULES.length} הדרישות נבדקות, גם אם ה-AI שכח</li><li>ההסברים, השאלות והסיכום נכתבים בקוד, מאותן עובדות</li><li>ניסוח שמבטיח אישור או פטור נחסם</li><li>תיק עובר הלאה רק כשהכול צורף ועובדת אישרה את המכתב</li></ul></div>
+<div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>התיקים נשמרים רק בדפדפן הזה</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
 <h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3><div class="req"><h3>${esc(DAIRY_NOTE.t)}<span class="tag">הבהרה</span></h3>${noteHTML({ ...DAIRY_NOTE, t: '' })}</div>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
 }
 const show = t => { state.tab = TABS[t] ? t : 'home'; draw(); scrollTo(0, 0); };
@@ -256,6 +311,12 @@ document.addEventListener('click', async e => {
     else { s.view = true; draw(); scrollTo(0, 0); go('open', wizText(s.wiz), wizKnown(s.wiz)); }
   }
   else if (b.dataset.topic !== undefined) { state.open.res.topic = b.dataset.topic; paint('open'); $(`[data-topic="${b.dataset.topic}"]`)?.focus(); }
+  else if (b.dataset.dv) setView(b.dataset.dv);
+  else if (b.dataset.open) setView('case', +b.dataset.open);
+  else if (b.dataset.next) { const x = CASES.find(x => x.input === caseNow().input).next[+b.dataset.next]; $('#in-desk').value = D.finput = x.input; D.files = []; D.ferr = ''; if (x.files) try { D.files = await loadSamples(x.files); } catch { D.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } drawFiles(); save(); }
+  else if (b.id === 'cdel') { if (!D.del) { D.del = true; b.textContent = 'למחוק לתמיד?'; } else { D.cases = D.cases.filter(c => c.id !== D.cid); D.cid = null; D.res = null; saveCases(); setView('list'); } }
+  else if (b.id === 'appr') { const c = caseNow(), err = approveLetter(c, $('#okd').checked); if (err) return void ($('#aerr').textContent = err); D.block = null; saveCases(); if (D.dv !== 'case') Object.assign(D, { dv: 'case', files: [], finput: '' }); save(); draw(); $('#sbox').scrollIntoView({ block: 'center' }); $('#sbox').focus({ preventScroll: true }); }
+  else if (b.id === 'mv') { D.block = moveOn(caseNow()); saveCases(); paint('desk'); $('#move').scrollIntoView({ block: 'center' }); }
   else if (b.dataset.q) ask(b.dataset.q);
   else if (b.id === 'go') go(m);
   else if (b.id === 'stop') state[m].ctl?.abort();
@@ -264,7 +325,7 @@ document.addEventListener('click', async e => {
   else if (b.id === 'runlive') runAll('live');
   else if (b.id === 'runlast') runAll('last');
   else if (b.dataset.one) runAll(b.dataset.one);
-  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { state.desk.files = []; state.desk.ferr = ''; state.desk.stale = null; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { D.cid = null; state.desk.files = []; state.desk.ferr = ''; state.desk.stale = null; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
   else if (b.dataset.rm) { const s = state.desk, [f] = s.files.splice(+b.dataset.rm, 1); if (s.stale) s.stale = s.stale.filter(n => n !== f.name); drawFiles(); }
   else if (b.id === 'skeep' || b.id === 'sdrop') { const s = state.desk, now = $('#in-desk').value.trim(); if (b.id === 'sdrop') s.files = s.files.filter(f => !f.used || f.used === now); else for (const f of s.files) f.keep = now; s.stale = null; drawFiles(); go('desk'); }
   else if (b.id === 'prn') print();
@@ -276,19 +337,21 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'fin') { addFiles([...e.target.files]); e.target.value = ''; return; }
-  if (e.target.id === 'okd') $('#copyd').disabled = !e.target.checked;
-  const D = e.target.dataset?.done; if (D) { const R = state[state.tab].res; (R.done ??= {})[D] = e.target.checked; save(); paint(state.tab); $(`[data-done="${D}"]`)?.focus(); return; }
+  if (e.target.id === 'okd') $('#appr').disabled = !e.target.checked;
+  if (e.target.dataset?.doc) { const id = e.target.dataset.doc; setDoc(caseNow(), id, e.target.value); D.block = null; saveCases(); paint('desk'); return void $(`[data-doc="${id}"]`)?.focus(); }
+  const id = e.target.dataset?.done; if (id) { const R = state[state.tab].res; (R.done ??= {})[id] = e.target.checked; save(); paint(state.tab); $(`[data-done="${id}"]`)?.focus(); return; }
   if (e.target.dataset?.w && e.target.type === 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; return save(); }
   const k = e.target.dataset?.f; if (!k) return;
   const res = state[state.tab].res, v = e.target.value;
   const err = editFact(res, k, v); if (err) { $('#e-' + k).textContent = err; e.target.setAttribute('aria-invalid', 'true'); return; }
+  if (state.tab === 'desk' && caseNow()) { const c = caseNow(); c.moved = false; D.block = null; stamp(c, 'עובדת תיקנה עובדה', { list: [`${FIELDS[k][0]}: ${factText(k, res.profile[k])}`] }); saveCases(); }
   save(); paint(state.tab); $('#f-' + k)?.focus();
 });
 for (const t of ['dragover', 'drop']) document.addEventListener(t, e => { const d = e.target.closest?.('#drop'); if (!d) return; e.preventDefault(); if (t === 'drop') addFiles(e.dataTransfer.files); });
 document.addEventListener('input', e => {
-  if (e.target.id?.startsWith('in-')) { state[state.tab].input = e.target.value; save(); }
+  if (e.target.id?.startsWith('in-')) { if (state.tab === 'desk' && D.dv === 'case') D.finput = e.target.value; else state[state.tab].input = e.target.value; save(); }
   if (e.target.dataset?.w && e.target.type !== 'radio') { state.open.wiz[e.target.dataset.w] = e.target.value; save(); }
-  if (e.target.id === 'draft') { state.desk.res.draft = e.target.value; state.desk.res.edited = true; save(); }
+  if (e.target.id === 'draft') { state.desk.res.draft = e.target.value; state.desk.res.edited = true; const c = caseNow(), same = c?.sent?.text === e.target.value; $('#abox').hidden = same; $('#sbox').hidden = !same; $('#aerr').textContent = ''; saveCases(); save(); if (D.dv === 'case' && c) $('#cst').innerHTML = stTag(c); }
 });
 async function ask(q) {
   const m = state.tab, res = state[m].res; q = q.trim(); if (!q || res.asking) return;

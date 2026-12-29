@@ -90,6 +90,14 @@ footer{border-top:1px solid var(--line);padding-block:18px 40px;color:var(--mute
 .fld{margin:20px 0;border:0;padding:0}.fld legend,.fld>label{font-weight:700;font-size:18px;padding:0;display:block}.fld small{display:block;color:var(--mute);font-size:15px;margin:2px 0 6px}
 .fld input[type=text],.fld input[type=number]{width:100%;max-width:340px;min-height:48px;padding:8px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg)}.fld textarea{min-height:110px}
 .pick{display:flex;flex-wrap:wrap;gap:8px}.pick label{cursor:pointer}.pick input{position:absolute;opacity:0}.pick span{display:block;border:1.5px solid var(--line);border-radius:6px;padding:9px 20px;min-height:46px}.pick input:checked+span{background:var(--navy);color:#fff;border-color:var(--navy)}.pick input:focus-visible+span{outline:3px solid var(--red);outline-offset:2px}
+/* תיקים */
+.note{background:var(--soft);padding:12px 16px;border-radius:6px;margin:0 0 16px}.note ul{margin:4px 0 0;padding-inline-start:20px}.note .ghost{margin-inline-start:8px}
+.st{display:inline-block;font-weight:700;font-size:15px;padding:3px 11px;border-radius:4px;background:var(--soft)}.st-check{background:var(--awn);color:#1a1206}.st-wait{background:var(--askbg);color:var(--ask)}.st-ready{background:var(--navy);color:#fff}.st-moved{color:var(--ok)}
+.case{grid-template-rows:auto 1fr;row-gap:10px}.case #out{grid-column:2;grid-row:1/span 2}@media(max-width:860px){.case #out{grid-column:1;grid-row:auto}.case{row-gap:26px}}
+.log{list-style:none;margin:0 0 18px;padding:0}.log>li{border-inline-start:3px solid var(--line);padding:0 14px 14px 0;padding-inline:14px 0}.log ul{margin:2px 0 0;padding-inline-start:20px;font-size:16px}.log details{margin:0}.log summary{min-height:36px;padding-block:5px;font-size:15px}.pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:15px}
+.move{background:var(--soft);border-radius:6px;padding:16px;margin-top:20px}
+td select{min-height:44px;font-weight:700;padding:4px 6px;border:1.5px solid var(--line);border-radius:5px;background:var(--bg)}
+#sbox:focus{outline:none}#sbox p{margin:8px 0}
 /* דוח */
 .topics{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}.topics button{background:none;border:1.5px solid var(--line);border-radius:6px;min-height:44px;padding:6px 13px;cursor:pointer}.topics [aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
 .prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0 0}.prog i{display:block;height:100%;background:var(--ok)}
@@ -107,7 +115,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 40px;color:var(--mute
 <div class="awn" id="awn" aria-hidden="true"></div>
 <main class="w" id="main"></main>
 <footer><div class="w">אב-טיפוס סטודנטיאלי, לא אתר של עיריית תל אביב-יפו. המידע עוזר להתמצא ואינו מחליף בדיקה מול אגף רישוי עסקים (03-7244600). הדוגמאות והשמות מומצאים. לא להזין פרטים אישיים.</div></footer>
-<script src="kb.js"></script><script src="prompt.js"></script><script src="engine.js"></script><script src="cases.js"></script><script src="recorded.js"></script>
+<script src="kb.js"></script><script src="prompt.js"></script><script src="engine.js"></script><script src="case.js"></script><script src="cases.js"></script><script src="recorded.js"></script>
 <script src="wizard.js"></script><script src="app.js"></script>
 </body>
 </html>

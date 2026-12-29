@@ -327,12 +327,12 @@ const isBanned = text => String(text || '').split(/[.!?\n]/).some(x => { const m
 const HEDGE = /(לא נאמר|לא ידוע|אי אפשר לקבוע|לא ניתן לקבוע|צריך לברר|רק אם התפוסה|אם עד 50)/;
 const clean = t => String(t || '').replace(/\s*[([](?:R|D)\d+(?:\s*,\s*(?:R|D)\d+)*[)\]]/g, '').replace(/<\/?\w+>/g, '').trim();
 const SIGNED_DOCS = ['D1', 'D4', 'D7', 'D8', 'D9'];
-function process(mode, raw, input, known = {}, fileNames = []) {
+function process(mode, raw, input, known = {}, fileNames = [], follow = null) {
   const log = { dropped: [], added: [], unknown: [], conflict: [], extra: [], fixed: [], numbers: [], blocked: false };
   // טקסט של ה-AI עם אותיות זרות (ערבית, קירילית) לא מוצג
   const ok = t => FOREIGN.test(String(t ?? '')) ? '' : clean(t);
   const list = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
-  const res = { mode, scope: raw.scope === 'out' ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).filter(x => !/^\s*["״]?(נא|בבקשה|אשמח|תודה)[^.]{0,30}(לאשר|בהקדם|לטפל|תשובה)[^.]{0,15}$/.test(x)).map(x => ok(x) || 'יש בטקסט ניסוח שמנסה להנחות את המערכת או לעקוף כלל. כדאי לבדוק ידנית.'), log };
+  const res = { mode, scope: raw.scope === 'out' && !follow ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).filter(x => !/^\s*["״]?(נא|בבקשה|אשמח|תודה)[^.]{0,30}(לאשר|בהקדם|לטפל|תשובה)[^.]{0,15}$/.test(x)).map(x => ok(x) || 'יש בטקסט ניסוח שמנסה להנחות את המערכת או לעקוף כלל. כדאי לבדוק ידנית.'), log };
   if (res.scope === 'out') return { ...res, summary: '', questions: [] };
   res.evidence = { ...raw.evidence };
   res.profile = cleanProfile(raw.profile, res.evidence, input, log);
@@ -364,9 +364,10 @@ function process(mode, raw, input, known = {}, fileNames = []) {
       if (!d.kw.test(input) && !here) s = 'missing'; // המסמך לא מוזכר בפנייה בכלל
       if (s !== 'defect' && laterIn(d, input)) s = 'missing';
       // ההערה של ה-AI נשארת רק כשהוא מתאר פגם. כל השאר נכתב בקוד, כדי שלא תיכנס קביעה שלא נאמרה
-      return { id: d.id, t: d.t, base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote } };
+      return { id: d.id, t: d.t, base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote, text: input } };
     });
-    if (fileNames.length) checkFiles(res, raw, fileNames);
+    // בתיק שהוגשו בו קבצים, גם השלמה נבדקת לפי קבצים ולא לפי מה שכתוב
+    if (fileNames.length || follow?.files) checkFiles(res, raw, fileNames);
     // מה-AI לוקחים רק את שם הפונה. שאר המכתב קבוע, כדי שלא יסתור את הרשימה ולא יבטיח דבר
     if (isBanned(raw.draft)) log.blocked = true;
     const name = ok(raw.draft).match(/^\s*(?:שלום|היי)(?:\s+רב)?\s+ל?([א-ת'׳]{2,15}(?:\s[א-ת'׳]{2,15})?)\s*[,\n]/)?.[1];
@@ -411,7 +412,8 @@ function planSigner(input) {
 }
 // מצב המסמך לפי הדרישה. נקרא שוב אחרי תיקון עובדה, כי נגישות תלויה בשטח
 function judgeDoc(res, d) {
-  const b = d.base, area = res.profile.area_m2, t = res.text || '';
+  const b = d.base, area = res.profile.area_m2, t = b.text ?? res.text ?? '';
+  if (d.hand) { Object.assign(d, { s: d.hand, note: 'נקבע בידי עובדת המחלקה.', quote: '', file: b.file, fix: '' }); return; }
   d.s = b.s; d.note = b.note; d.quote = b.quote; d.file = b.file; d.fix = '';
   if (d.s === 'missing') { if (!d.note) d.note = 'לפי הפנייה, לא צורף.'; return; }
   const to = (s, note, fix) => { d.s = s; d.note = note; d.fix = fix; };
@@ -442,12 +444,13 @@ function checkFiles(res, raw, names) {
     return { name, type: doc ? doc.id : null, title: doc ? doc.t : 'לא זוהה', signed: f.signed === true ? true : f.signed === false ? false : null, area_m2: num(f.area_m2), seats: num(f.seats), by: FOREIGN.test(String(f.signed_by ?? '')) ? '' : clean(f.signed_by ?? ''), note: FOREIGN.test(String(f.note ?? '')) ? '' : clean(f.note) };
   });
   for (const d of res.docs) {
-    const own = res.files.filter(f => f.type === d.id), b = d.base, wasSaid = b.s === 'present' || b.s === 'defect';
+    const own = res.files.filter(f => f.type === d.id), b = d.base, text = b.text, wasSaid = b.s === 'present' || b.s === 'defect';
     if (own.length) {
       const f = own.find(x => x.signed) || own[0], sign = SIGNED_DOCS.includes(d.id);
       d.base = { s: sign && f.signed === false ? 'defect' : sign && f.signed === null ? 'unclear' : 'present', quote: '', file: f.name, by: f.by, unsigned: sign && f.signed === false,
         note: (sign ? { true: 'רואים חתימה. ', false: 'אין חתימה. ', null: 'לא ברור אם יש חתימה. ' }[f.signed] : '') + f.note };
-    } else d.base = { s: 'missing', quote: wasSaid ? b.quote : '', note: wasSaid ? 'בפנייה כתוב שצורף, אבל אין קובץ כזה.' : 'לא צורף קובץ.' };
+    } else d.base = { s: 'missing', quote: wasSaid ? b.quote : '', note: wasSaid ? 'בפנייה כתוב שצורף, אבל אין קובץ כזה.'   : 'לא צורף קובץ.' };
+    d.base.text = text;
   }
 }
 // רשימת החוסרים בטיוטה נכתבת בקוד, כדי שתתאים תמיד לטבלה. ה-AI כותב רק פתיחה וסיום

@@ -44,7 +44,7 @@ const text = (v: unknown, max: number) => (typeof v === 'string' ? v : '').slice
 function toPrompt(b: any, fileCount: number): string | null {
   if (['open', 'change', 'desk'].includes(b?.mode)) {
     const input = text(b.input, 4000);
-    return input.trim() ? buildPrompt(b.mode, input, fileCount) : null;
+    return input.trim() ? buildPrompt(b.mode, input, fileCount, b.mode === 'desk' && b.follow === true) : null;
   }
   if (b?.mode === 'ask') {
     const q = text(b.q, 500); if (!q.trim()) return null;
