@@ -64,14 +64,19 @@ function drawFiles() {
 }
 async function run(mode, input, onText, signal, known, files = [], follow = null) {
   for (let n = 0; ; n++) {
-    let text;
+    let text, saved = '';
     // Google לא ענה: מחכים 4 שניות ומנסים שוב לבד, פעם אחת. עצירה של המשתמש או מכסה שנגמרה לא חוזרות
     for (let k = 0; ; k++) try { text = await ai({ mode, input, ...(follow ? { follow: true } : {}), ...(files.length ? { files: files.map(f => ({ mime: f.mime, data: f.data })) } : {}) }, onText, signal); break; } catch (e) {
-      if (k || e?.code !== 'upstream') throw e;
+      if (k || e?.code !== 'upstream') {
+        // לדוגמה מובנית יש תשובה שמורה. היא מוצגת עם הודעה, והבקרה בקוד רצה עליה מחדש
+        const old = !state.tests.running && e?.name !== 'AbortError' && SAVED.items[savedKey(mode, input, files.map(f => f.name))];
+        if (old) { text = old; saved = SAVED.at; break; }
+        throw e;
+      }
       await new Promise((ok, no) => { const t = setTimeout(ok, 4000); signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('stopped', 'AbortError')); }, { once: true }); });
     }
     let raw; try { raw = parseJSON(text); } catch { console.error('bad json', text.length, text.slice(-120)); if (n) throw { code: 'bad_json' }; continue; }
-    const res = process(mode, raw, input, known, files.map(f => f.name), follow); if (n) res.log.retried = true;
+    const res = process(mode, raw, input, known, files.map(f => f.name), follow); if (n) res.log.retried = true; if (saved) res.saved = saved;
     return res;
   }
 }
@@ -197,7 +202,7 @@ function paint(m) {
   if (inCase) { $('#cerr').textContent = s.error || ''; $('#cst').innerHTML = stTag(inCase); $('#log').innerHTML = logHTML(inCase); }
   out.innerHTML = s.busy ? `<div class="empty"><p class="verdict">קורא ומצליב מול ${RULES.length} דרישות</p><p id="prog">${esc(s.prog || 'מתחיל')}</p></div>`
     : s.error && !inCase ? `<p class="msg">${esc(s.error)}</p>`
-    : s.res ? resultHTML(m, s.res)
+    : s.res ? (s.res.saved ? `<p class="msg" id="saved"><b>Google לא ענתה עכשיו.</b> זו תשובת AI ששמרנו לדוגמה הזאת ב-${esc(s.res.saved)}. הבדיקה בקוד רצה עליה מחדש.</p>` : '') + resultHTML(m, s.res)
     : `<div class="empty"><b>מה תקבלו</b><ol>${MODES[m].get.map(x => `<li>${x}</li>`).join('')}</ol></div>`;
 }
 async function go(m, text, known) {

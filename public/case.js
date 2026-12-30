@@ -56,7 +56,7 @@ const caseName = (input, letter) => String(input).match(/["״“]([^"״”\n]{2,
 const stamp = (c, t, more = {}) => c.log.push({ at: Date.now(), t, ...more });
 const newCase = (id, input, res) => { const c = { id, at: Date.now(), name: caseName(input, res.letter), input, res, log: [], sent: null, moved: false }; stamp(c, 'התקבלה פנייה', { text: input, files: (res.files || []).map(f => f.name), flags: res.flags.length }); return c; };
 function addRound(c, input, next) {
-  mergeRound(c.res, next); c.moved = false;
+  mergeRound(c.res, next); c.moved = false; c.res.saved = next.saved;
   stamp(c, 'התקבלה השלמה', { text: input, files: (next.files || []).map(f => f.name), list: diffLines(c.res.diff), flags: next.flags.length });
 }
 // אישור מכתב: רק עובדת, רק אחרי שסימנה שקראה, ולעולם לא מכתב שמאשר רישיון

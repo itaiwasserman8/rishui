@@ -92,14 +92,16 @@ app.post('/api/ai', async (req, res) => {
   };
   const best = await new Promise<{ model: string; text: string; tokens: string } | null>(done => {
     let next = 0, live = 0;
+    // שני סבבים על כל המודלים, עם הפסקה קצרה ביניהם: עומס בגוגל נמשך לפעמים כמה שניות
+    const plan = [...MODELS, ...MODELS];
     const start = () => {
-      if (won || next >= MODELS.length || res.destroyed) { if (!won && !live) done(null); return; }
+      if (won || next >= plan.length || res.destroyed || (next >= MODELS.length && quota >= MODELS.length)) { if (!won && !live) done(null); return; }
       const mine = ++next; live++;
       const slow = setTimeout(() => { if (next === mine) start(); }, wait);
-      call(MODELS[mine - 1]).then(r => {
+      call(plan[mine - 1]).then(r => {
         clearTimeout(slow); live--;
         if (won) return;
-        if (r) { won = true; done(r); } else if (next === mine) start(); else if (!live) start();
+        if (r) { won = true; done(r); } else if (next === mine || !live) next === MODELS.length ? setTimeout(start, 2000) : start();
       });
     };
     start();
@@ -107,7 +109,7 @@ app.post('/api/ai', async (req, res) => {
   stops.forEach(s => s.abort());
   if (res.destroyed) return; // המשתמש עצר
   if (best) return void res.setHeader('X-Model', best.model).setHeader('X-Tokens', best.tokens).type('text/plain; charset=utf-8').send(best.text);
-  res.status(quota === MODELS.length ? 429 : 502).json({ code: quota === MODELS.length ? 'rate_limited' : 'upstream' });
+  res.status(quota >= MODELS.length ? 429 : 502).json({ code: quota >= MODELS.length ? 'rate_limited' : 'upstream' });
 });
 app.get('/api/health', (_req, res) => void res.json({ ok: true, models: MODELS, key: !!process.env.GEMINI_API_KEY }));
 app.use(express.static(PUBLIC));
