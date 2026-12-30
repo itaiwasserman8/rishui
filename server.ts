@@ -82,14 +82,15 @@ app.post('/api/ai', async (req, res) => {
       // תשובה קטועה או לא תקינה לא יוצאת מכאן
       if (!text || (end && end !== 'STOP')) throw new Error(`incomplete answer (${end})`);
       if (req.body.mode !== 'ask') parseJSON(text);
-      return { model, text };
+      const u = out.usageMetadata;
+      return { model, text, tokens: `${u?.promptTokenCount ?? 0}/${(u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0)}` };
     } catch (e: any) {
       if (!won) console.error('Gemini', model, stop.signal.aborted ? 'timeout' : e?.status || '', String(e?.message).slice(0, 160));
       if (e?.status === 429) quota++;
       return null;
     } finally { clearTimeout(timer); }
   };
-  const best = await new Promise<{ model: string; text: string } | null>(done => {
+  const best = await new Promise<{ model: string; text: string; tokens: string } | null>(done => {
     let next = 0, live = 0;
     const start = () => {
       if (won || next >= MODELS.length || res.destroyed) { if (!won && !live) done(null); return; }
@@ -105,7 +106,7 @@ app.post('/api/ai', async (req, res) => {
   });
   stops.forEach(s => s.abort());
   if (res.destroyed) return; // המשתמש עצר
-  if (best) return void res.setHeader('X-Model', best.model).type('text/plain; charset=utf-8').send(best.text);
+  if (best) return void res.setHeader('X-Model', best.model).setHeader('X-Tokens', best.tokens).type('text/plain; charset=utf-8').send(best.text);
   res.status(quota === MODELS.length ? 429 : 502).json({ code: quota === MODELS.length ? 'rate_limited' : 'upstream' });
 });
 app.get('/api/health', (_req, res) => void res.json({ ok: true, models: MODELS, key: !!process.env.GEMINI_API_KEY }));
