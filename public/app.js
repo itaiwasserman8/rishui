@@ -85,8 +85,8 @@ const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'מ�
 
 const srcLine = r => [r.src, r.src2].filter(Boolean).map((k, i) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${i === 0 && r.pg ? `, ${/^\d/.test(r.pg) ? 'עמ׳ ' : ''}${r.pg}` : ''} (${SOURCES[k].date})`).join(' · ');
 const noteHTML = n => `<p class="why"><b>${esc(n.t)}</b> ${esc(n.d)}</p><p class="src">מקור: ${n.src.map(([k, at]) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>, ${at} (${SOURCES[k].date})`).join(' · ')}</p>`;
-const reqHTML = (r, res, tick) => `<div class="req${res.done?.[r.id] ? ' ok' : ''}"><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' && !res.newFood ? '<span class="tag new">חדש בעקבות השינוי</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
-<p>${esc(r.d)}</p>${res.shown?.[r.id] ? `<p class="why">${esc(res.shown[r.id])}</p>` : ''}${r.id === 'R01' && res.dairy ? noteHTML(DAIRY_NOTE) : ''}<p class="act">${esc(r.rule.a)}</p><p class="src">מקור: ${srcLine(r.rule)}</p>${tick ? `<label class="done"><input type="checkbox" data-done="${r.id}"${res.done?.[r.id] ? ' checked' : ''}> טופל</label>` : ''}</div>`;
+const reqHTML = (r, res, tick) => `<div class="req${tick ? ' t' : ''}${res.done?.[r.id] ? ' ok' : ''}">${tick ? `<label class="done"><input type="checkbox" data-done="${r.id}" aria-label="טופל: ${esc(r.rule.t)}"${res.done?.[r.id] ? ' checked' : ''}></label>` : ''}<div><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' && !res.newFood ? '<span class="tag new">חדש</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
+<p>${esc(r.d)}</p>${r.s === 'ask' && res.shown?.[r.id] ? `<p class="why">${esc(res.shown[r.id])}</p>` : ''}<details data-r="${r.id}"${OPENED.has(r.id) ? ' open' : ''}><summary>מה עושים ומה המקור</summary><p class="act">${esc(r.rule.a)}</p>${r.s !== 'ask' && res.shown?.[r.id] ? `<p class="why">${esc(res.shown[r.id])}</p>` : ''}${r.id === 'R01' && res.dairy ? noteHTML(DAIRY_NOTE) : ''}<p class="src">מקור: ${srcLine(r.rule)}</p></details></div></div>`;
 const group = (t, rows, res) => rows.length ? `<h3 class="grp">${t} <b>${rows.length}</b></h3>${rows.map(r => reqHTML(r, res)).join('')}` : '';
 const factsHTML = res => {
   const keys = Object.keys(FIELDS).filter(k => res.profile[k] !== null || ['area_m2', 'seats', 'meat_fish', 'cooking'].includes(k));
@@ -119,41 +119,35 @@ function resultHTML(mode, res) {
   const askBox = `<section class="chat"><h2>שאלו על העסק שלכם</h2><p class="sub">התשובות נשענות רק על הדרישות שבדוח. בלי מקור, אין תשובה.</p><div data-log aria-live="polite">${(res.chat || []).map(chatHTML).join('')}</div>${res.chat?.length ? '' : `<div class="topics">${(mode === 'open' ? ['מה הכי דחוף לברר לפני חתימה?', 'כמה זמן ייקח לקבל היתר?', 'מה ישתנה אם אוסיף בשר לתפריט?'] : ['מה עושים קודם?', 'אילו מסמכים צריך להכין מחדש?']).map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}<form data-ask class="row"><input id="q-${mode}" aria-label="שאלה על העסק" autocomplete="off" placeholder="כתבו שאלה"><button class="go">שליחה</button></form></section>`;
   if (mode === 'desk') {
     const need = res.docs.filter(d => d.need !== 'no'), bad = need.filter(d => d.s !== 'present'), order = { defect: 0, missing: 1, unclear: 2, present: 3 };
+    need.sort((a, b) => order[a.s] - order[b.s]);
     const c = caseNow()?.res === res ? caseNow() : null, sent = c?.sent && c.sent.text === res.draft, dl = c && res.diff ? diffLines(res.diff) : null;
-    return `${flags}${c && D.dv !== 'case' ? `<p class="note">${D.nosave ? 'לא הצלחנו לשמור את התיק בדפדפן הזה.' : `נשמר כתיק ${c.id}. כשתגיע השלמה מהמבקש, פותחים אותו ובודקים שוב.`} <button class="ghost" data-open="${c.id}">פתיחת התיק</button></p>` : ''}${dl ? `<div class="note" id="diff"><b>${dl.length ? 'מה השתנה בהשלמה האחרונה' : 'ההשלמה האחרונה לא שינתה דבר בתיק'}</b>${dl.length ? `<ul>${dl.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}<p class="verdict">${bad.length ? `${bad.length === 1 ? `מסמך אחד מתוך ${need.length} דורש` : `${bad.length} מתוך ${need.length} מסמכים דורשים`} טיפול` : `כל ${need.length} המסמכים צורפו${res.mismatch?.length ? ', אבל יש פער בנתונים' : ''}`}</p><p>${esc(res.summary)}</p>${(res.mismatch || []).map(x => `<p class="msg"><b>פער בנתונים:</b> בקובץ ${esc(x.file)} כתוב ${x.inFile} ${x.label}, ו${x.fixed ? 'בנתון שתיקנתם' : 'בפנייה'} ${x.inMail} ${x.label}.</p>`).join('')}${(res.files || []).some(f => !f.type) ? `<p class="msg">לא זוהה: ${res.files.filter(f => !f.type).map(f => esc(f.name)).join(', ')}. צריך לפתוח ולבדוק ידנית.</p>` : ''}
-<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.sort((a, b) => order[a.s] - order[b.s]).map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${c ? `<select data-doc="${d.id}" class="s-${d.s}" aria-label="מצב: ${esc(d.t)}">${Object.entries(STAT).map(([k, l]) => `<option value="${k}"${k === d.s ? ' selected' : ''}>${l}</option>`).join('')}</select>` : STAT[d.s]}</td><td>${d.file ? `<b>${esc(d.file)}</b><br>` : ''}${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
+    return `${flags}${c && D.dv !== 'case' ? `<p class="note">${D.nosave ? 'לא הצלחנו לשמור את התיק בדפדפן הזה.' : `נשמר כתיק ${c.id}. כשתגיע השלמה מהמבקש, פותחים אותו ובודקים שוב.`} <button class="ghost" data-open="${c.id}">פתיחת התיק</button></p>` : ''}${dl ? `<div class="note" id="diff"><b>${dl.length ? 'מה השתנה בהשלמה האחרונה' : 'ההשלמה האחרונה לא שינתה דבר בתיק'}</b>${dl.length ? `<ul>${dl.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}<div class="head"><div class="strip" aria-hidden="true">${need.map(d => `<i class="k-${d.s}"></i>`).join('')}</div><p class="verdict">${bad.length ? `${bad.length === 1 ? `מסמך אחד מתוך ${need.length} דורש` : `${bad.length} מתוך ${need.length} מסמכים דורשים`} טיפול` : `כל ${need.length} המסמכים צורפו${res.mismatch?.length ? ', אבל יש פער בנתונים' : ''}`}</p><p>${esc(res.summary)}</p></div>${(res.mismatch || []).map(x => `<p class="msg"><b>פער בנתונים:</b> בקובץ ${esc(x.file)} כתוב ${x.inFile} ${x.label}, ו${x.fixed ? 'בנתון שתיקנתם' : 'בפנייה'} ${x.inMail} ${x.label}.</p>`).join('')}${(res.files || []).some(f => !f.type) ? `<p class="msg">לא זוהה: ${res.files.filter(f => !f.type).map(f => esc(f.name)).join(', ')}. צריך לפתוח ולבדוק ידנית.</p>` : ''}
+<table class="stack"><thead><tr><th>מסמך</th><th>מצב</th><th>על סמך מה</th></tr></thead><tbody>${need.map(d => `<tr><td><b>${esc(d.t)}</b>${d.need === 'ask' ? '<br><span class="src">תלוי בנתון שחסר</span>' : ''}</td><td class="s-${d.s}">${c ? `<select data-doc="${d.id}" class="s-${d.s}" aria-label="מצב: ${esc(d.t)}">${Object.entries(STAT).map(([k, l]) => `<option value="${k}"${k === d.s ? ' selected' : ''}>${l}</option>`).join('')}</select>` : STAT[d.s]}</td><td>${d.file ? `<b>${esc(d.file)}</b><br>` : ''}${d.quote ? `״${esc(d.quote)}״ ` : ''}${esc(d.note)}</td></tr>`).join('')}</tbody></table>
 ${qs}${res.draft ? `<div class="draft"><h3 class="grp" style="margin-top:0">טיוטת תשובה</h3><textarea id="draft" aria-label="טיוטת תשובה">${esc(res.draft)}</textarea>${res.staleDraft ? '<p class="msg">תיקנתם עובדה אחרי שערכתם את הטיוטה. בדקו שהיא עדיין נכונה.</p>' : ''}<div id="abox"${sent ? ' hidden' : ''}><label class="chk"><input type="checkbox" id="okd"> קראתי, בדקתי מול התיק ואני מאשרת את הנוסח</label><button class="go" id="appr" disabled>אישור המכתב</button> <span class="src">רק אחרי אישור אפשר להעתיק ולשלוח.</span></div><div id="sbox" tabindex="-1"${sent ? '' : ' hidden'}><p class="s-present">אושר${sent ? ` ב-${when(c.sent.at)}` : ''}</p><button class="go" id="copyd">העתקה לשליחה</button> <span class="src">המערכת לא שולחת בעצמה.</span></div><p class="ferr" id="aerr" role="alert"></p></div>` : ''}${c && D.dv === 'case' ? moveHTML(c) : ''}
 ${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
   }
   if (mode === 'change') {
     const ch = res.rows.filter(r => r.changed), must = ch.filter(r => r.s === 'yes'), r21 = res.rows.find(r => r.id === 'R21');
     const dn = ch.filter(r => res.done?.[r.id]).length, stay = Y.filter(r => !r.changed);
-    return `${flags}<p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : r21.s === 'yes' ? `נדרשת בקשה חדשה לרישיון, ${must.length} דרישות השתנו` : must.length ? `${must.length === 1 ? 'דרישה אחת השתנתה' : must.length + ' דרישות השתנו'}, וצריך לברר אם נדרשת בקשה חדשה` : 'צריך לברר אם נדרשת בקשה חדשה'}${ch.length - must.length && (res.newFood || r21.s === 'yes' || ch.length - must.length > 1) ? `, ועוד ${ch.length - must.length - (res.newFood || r21.s === 'yes' ? 0 : 1)} לבירור` : ''}</p><p>${esc(res.summary)}</p>
-<h3 class="grp">המשימות שלכם</h3><p style="margin:0">טופלו ${dn} מתוך ${ch.length}</p><div class="prog"><i style="width:${ch.length ? dn / ch.length * 100 : 0}%"></i></div>
+    return `${flags}<div class="head"><p class="verdict">${res.newFood ? `זה עסק חדש בנכס: ${must.length} דרישות חלות` : r21.s === 'yes' ? `נדרשת בקשה חדשה לרישיון, ${must.length} דרישות השתנו` : must.length ? `${must.length === 1 ? 'דרישה אחת השתנתה' : must.length + ' דרישות השתנו'}, וצריך לברר אם נדרשת בקשה חדשה` : 'צריך לברר אם נדרשת בקשה חדשה'}${ch.length - must.length && (res.newFood || r21.s === 'yes' || ch.length - must.length > 1) ? `, ועוד ${ch.length - must.length - (res.newFood || r21.s === 'yes' ? 0 : 1)} לבירור` : ''}</p><p>${esc(res.summary)}</p><p class="pl">טופלו ${dn} מתוך ${ch.length}</p><div class="prog"><i style="width:${ch.length ? dn / ch.length * 100 : 0}%"></i></div></div>
 ${Object.entries({ 1: res.newFood ? 'לפני שמשקיעים כסף בנכס' : 'לפני שמתחילים בשינוי', 2: STAGES[2], 3: res.newFood ? STAGES[3] : 'לפני שפועלים לפי השינוי' }).map(([n, t]) => { const g = ch.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
 ${qs}${stay.length ? `<details><summary>דרישות שממשיכות לחול (${stay.length})</summary>${stay.map(r => reqHTML(r, res)).join('')}</details>` : ''}${askBox}${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
   }
   const all = [...Y, ...A], T = res.topic, vis = all.filter(r => !T || r.rule.c === T), dn = all.filter(r => res.done?.[r.id]).length;
-  return `${flags}<p class="ponly">רישוי בקליק, דוח מיום ${new Date().toLocaleDateString('he-IL')}. אב-טיפוס סטודנטיאלי: עוזר להתמצא, ואינו מחליף בדיקה מול אגף רישוי עסקים.</p><p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p>
-<p style="margin:0">טופלו ${dn} מתוך ${all.length}</p><div class="prog"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div>
+  return `${flags}<p class="ponly">רישוי בקליק, דוח מיום ${new Date().toLocaleDateString('he-IL')}. אב-טיפוס סטודנטיאלי: עוזר להתמצא, ואינו מחליף בדיקה מול אגף רישוי עסקים.</p><div class="head"><p class="verdict">${Y.length} דרישות חלות עליכם, ועוד ${A.length} לבירור</p><p>${esc(res.summary)}</p><p class="pl">טופלו ${dn} מתוך ${all.length}</p><div class="prog"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div></div>
 <div class="topics"><button data-topic="" aria-pressed="${!T}">הכול (${all.length})</button>${Object.entries(TOPICS).map(([k, t]) => [k, t, all.filter(r => r.rule.c === k).length]).filter(x => x[2]).map(([k, t, n]) => `<button data-topic="${k}" aria-pressed="${T === k}">${t} (${n})</button>`).join('')}</div>
 ${Object.entries(STAGES).map(([n, t]) => { const g = vis.filter(r => r.rule.st === +n); return g.length ? `<h3 class="grp">${t} <b>${g.length}</b></h3>${g.map(r => reqHTML(r, res, true)).join('')}` : ''; }).join('')}
 ${qs}<details><summary>נבדק ולא חל (${N.length})</summary><p>${N.map(r => esc(r.rule.t)).join(' · ')}</p></details><div class="row"><button class="ghost" id="copyr">העתקת הדוח</button><button class="ghost" id="prn">הדפסה או שמירה כ-PDF</button></div>${askBox}${factsHTML(res)}${guardLine(res.log, !!res.manual && mode !== 'desk')}`;
 }
 
 const chatHTML = c => `<p class="q">${esc(c.q)}</p><div class="a">${c.old ? '<p class="src">התשובה הוסרה כי תיקנתם עובדה מאז. שאלו שוב.</p>' : c.html || esc(c.wait)}</div>`;
-function drawHome() {
-  main.innerHTML = `<section class="hero"><div class="w"><h1>יודעים מה צריך, לפני שמתחילים</h1><p class="lead">בית קפה או מסעדה קטנה בתל אביב-יפו? המערכת קוראת מה שאתם מספרים, בודקת מול ${RULES.length} דרישות ומראה מה חל עליכם, למה ולפי איזה מסמך.</p>
-<div class="doors"><button data-tab="open"><b>פותחים עסק</b>שישה צעדים קצרים, ובסוף רשימת משימות לפי סדר.<span>להתחיל</span></button><button data-tab="change"><b>משנים עסק קיים</b>תפריט, שטח, שעות או שולחנות בחוץ: מה זה מפעיל?<span>לבדוק שינוי</span></button><button data-tab="desk"><b>עובדים במחלקת רישוי</b>תיק לכל פנייה: מה צורף, מה חסר, ומה השתנה כשהגיעה השלמה.<span>לבדוק פנייה</span></button></div></div></section>
-<div class="flow"><div><h3>ה-AI מקשיב</h3><p>הופך את המילים שלכם לעובדות, ומראה מאיזה משפט לקח כל אחת.</p></div><div><h3>הקוד בודק אותו</h3><p>עובדה בלי ציטוט נמחקת. כל הדרישות נבדקות, גם אם ה-AI שכח אחת.</p></div><div><h3>אתם מחליטים</h3><p>כל עובדה ניתנת לתיקון. כשהמקורות סותרים או חסר מידע, זה כתוב, ולא מנחשים.</p></div></div>`;
-}
 function drawWiz() {
   const s = state.open, S = STEPS[s.step];
-  main.innerHTML = `<div class="wiz"><div class="seg"><button aria-pressed="true">שאלון</button><button aria-pressed="false" data-free="1">לכתוב חופשי</button></div>
+  main.innerHTML = `<div class="wizw"><div class="wiz"><div class="seg"><button aria-pressed="true">שאלון</button><button aria-pressed="false" data-free="1">לכתוב חופשי</button></div>
 <div class="bar" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i <= s.step ? 'on' : ''}"></i>`).join('')}</div><p class="sub" style="margin:0">צעד ${s.step + 1} מתוך ${STEPS.length}</p><h2 id="wh" tabindex="-1">${S.t}</h2>
 ${S.q.map(q => q.type ? `<div class="fld"><label for="w-${q.k}">${q.l}</label>${q.h ? `<small>${q.h}</small>` : ''}${q.type === 'area' ? `<textarea id="w-${q.k}" data-w="${q.k}" maxlength="1500" placeholder="${q.ph || ''}">${esc(s.wiz[q.k])}</textarea>` : `<input id="w-${q.k}" data-w="${q.k}" type="${q.type}" ${q.type === 'number' ? `min="${q.k === 'area_m2' ? 1 : 0}" inputmode="numeric"` : 'maxlength="120"'} placeholder="${q.ph || ''}" value="${esc(s.wiz[q.k])}">`}${q.type === 'number' ? `<span class="ferr" role="alert">${s.nerr?.[q.k] || ''}</span>` : ''}</div>`
     : `<fieldset class="fld"><legend>${q.l}</legend>${q.h ? `<small>${q.h}</small>` : ''}<div class="pick" style="margin-top:8px">${YN.map(([v, l]) => `<label><input type="radio" name="w-${q.k}" data-w="${q.k}" value="${v}"${s.wiz[q.k] === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`).join('')}
-${s.werr ? `<p class="msg">${s.werr}</p>` : ''}<div class="row"><button class="go" id="wn">${s.step === STEPS.length - 1 ? 'הפקת הדוח' : 'הלאה'}</button>${s.step ? '<button class="ghost" id="wb">חזרה</button>' : ''}</div></div>`;
+${s.werr ? `<p class="msg">${s.werr}</p>` : ''}<div class="row"><button class="go" id="wn">${s.step === STEPS.length - 1 ? 'הפקת הדוח' : 'הלאה'}</button>${s.step ? '<button class="ghost" id="wb">חזרה</button>' : ''}</div></div><aside>${slipSeen = null, shopBox(wizProfile())}<div class="slip" id="slip" aria-live="polite">${slipHTML(wizProfile())}</div></aside></div>`;
 }
 function drawWizOut() {
   main.innerHTML = `<div class="row" style="margin:0 0 18px"><button class="ghost" id="wedit">חזרה לשאלון</button><button class="ghost" id="stop" hidden>עצירה</button><button class="ghost" id="wnew">עסק אחר</button><button id="go" hidden></button></div><section id="out" aria-live="polite" style="max-width:860px"></section>`;
@@ -180,7 +174,7 @@ const logHTML = c => c.log.map(l => `<li><b>${esc(l.t)}</b> <span class="src">${
 const setView = (v, id) => { if (D.busy) D.ctl?.abort(); Object.assign(D, { dv: v, files: [], ferr: '', stale: null, block: null, del: false, error: '', finput: '' }); if (id) { D.cid = id; D.res = caseNow().res; } if (v === 'new') { D.cid = null; D.res = null; D.input = ''; } save(); draw(); scrollTo(0, 0); };
 function draw() {
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${k === state.tab}">${t}</button>`).join('');
-  $('#awn').hidden = state.tab === 'home';
+  document.body.dataset.tab = state.tab; document.body.classList.toggle('nt', state.tab === 'home' && SIM.after_midnight);
   if (state.tab === 'home') return drawHome();
   if (state.tab === 'open' && !state.open.free) return state.open.view ? drawWizOut() : drawWiz();
   if (state.tab === 'tests') return drawTests();
@@ -216,6 +210,7 @@ async function go(m, text, known) {
     s.stale = null; for (const f of s.files || []) f.used = input; drawFiles();
   }
   Object.assign(s, { input: text ? s.input : input, busy: true, error: '', res: null, prog: '', ctl: new AbortController() }); save(); paint(m);
+  if (innerWidth <= 900) $('#out').scrollIntoView({ block: 'start' });
   const t0 = Date.now(), tick = setInterval(() => {
     const n = Math.round((Date.now() - t0) / 1000); s.prog = `${n} שניות. בדרך כלל לוקח עד 15${n > 20 ? ', וכרגע יש עומס' : ''}.`;
     const p = $('#prog'); if (p && state.tab === m) p.textContent = s.prog;
@@ -298,6 +293,77 @@ function drawRules() {
 <div><h3>מה עדיין מדומה</h3><ul><li>אין חיבור למערכת הרישוי העירונית</li><li>המערכת רואה אם יש חתימה, אבל לא בודקת אם היא אמיתית</li><li>התיקים נשמרים רק בדפדפן הזה</li><li>הדרישות עודכנו ידנית מהמקורות</li></ul></div></div>
 <h3 class="grp">${RULES.length} הדרישות בבסיס הידע</h3><div class="req"><h3>${esc(DAIRY_NOTE.t)}<span class="tag">הבהרה</span></h3>${noteHTML({ ...DAIRY_NOTE, t: '' })}</div>${RULES.map(r => `<div class="req"><h3>${esc(r.t)}${r.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}</h3><p>${esc(r.d({}, []))}</p><p class="src">מקור: ${srcLine(r)}</p></div>`).join('')}`;
 }
+// חזית העסק: ציור שמגיב לנתונים, ופתק דרישות שמחושב באותם כללים של הדוח. בלי פנייה ל-AI
+const SIM = { area_m2: 40, seats: 25, meat_fish: false, cooking: false, outdoor: true, after_midnight: false, alcohol: false };
+const SIMQ = [['meat_fish', 'בשר או דגים בתפריט'], ['cooking', 'מבשלים או מטגנים'], ['outdoor', 'שולחנות על המדרכה'], ['alcohol', 'אלכוהול'], ['after_midnight', 'פתוח אחרי חצות']];
+const simProfile = o => ({ ...Object.fromEntries(Object.keys(FIELDS).map(k => [k, null])), new_chimney: o.cooking === false ? false : null, winter_enclosure: false, raw_fish: false, ...o });
+function shopSVG(p) {
+  const night = p.after_midnight === true, t = Math.max(0, Math.min(1, ((p.area_m2 ?? 40) - 15) / 185)), W = Math.round(300 + 190 * t), x = 320 - W / 2, R = x + W;
+  const C = { wall: night ? '#B9C4EE' : '#fff', shade: night ? '#94A2DB' : '#DCE9EE', win: night ? '#FFC63B' : '#8CCBE0', green: '#0B4A3A', pink: '#FF8FB1', red: '#D93A1A', sun: '#FFC63B', ink: '#0D2B22' };
+  const doorX = R - 74, wx = x + 16, ww = doorX - wx - 12, n = Math.min(12, Math.ceil((p.seats ?? 0) / 10)), skin = ['#8A5A3C', '#E9B48C', '#C98A5E', '#F1C9A5'], top = [C.red, '#1B6FA8', C.green, C.pink];
+  const people = Array.from({ length: n }, (_, i) => { const cx = wx + ww * (i + .5) / n, y = i % 2 ? 332 : 326; return `<circle cx="${cx}" cy="${y}" r="9" fill="${skin[i % 4]}"/><path d="M${cx - 13} 366v-14a13 13 0 0 1 26 0v14z" fill="${top[(i * 3 + 1) % 4]}"/>`; }).join('');
+  const nw = Math.max(3, Math.floor((W - 30) / 62)), gap = (W - 30) / nw, wins = y => Array.from({ length: nw }, (_, i) => `<rect x="${x + 15 + gap * i + 6}" y="${y}" width="${gap - 12}" height="34" fill="${i % 3 === 1 && night ? '#3B4A92' : C.win}"/>`).join('');
+  const aw = W + 20, ns = Math.round(aw / 26 / 2) * 2 + 1, sw = aw / ns, awn = Array.from({ length: ns }, (_, i) => `<path d="M${x + 4 + (W - 8) / ns * i} 232h${(W - 8) / ns}L${x - 10 + sw * (i + 1)} 268h${-sw}z" fill="${i % 2 ? '#fff' : C.pink}"/>`).join('');
+  const table = (cx, c) => `<path d="M${cx} 352v92" stroke="${C.ink}" stroke-width="4"/><path d="M${cx - 50} 362a50 34 0 0 1 100 0z" fill="${c}"/><path d="M${cx - 17} 362a17 34 0 0 1 34 0z" fill="#fff" opacity=".55"/><path d="M${cx - 28} 420h56M${cx - 42} 446v-34M${cx - 42} 430h16v16M${cx + 42} 446v-34M${cx + 42} 430h-16v16" fill="none" stroke="${C.ink}" stroke-width="4"/>`;
+  const sign = p.meat_fish === true ? 'מסעדה' : p.meat_fish === false ? 'בית קפה' : 'העסק שלכם';
+  return `<svg viewBox="52 0 536 470" role="img" aria-label="${sign}, ${p.area_m2 ?? 'שטח לא ידוע'}${p.area_m2 ? ' מ״ר' : ''}, ${p.seats ?? 0} מקומות${p.outdoor ? ', שולחנות בחוץ' : ''}${night ? ', לילה' : ''}">
+${night ? `<path d="M500 -62a34 34 0 1 0 34 46 28 28 0 0 1-34-46z" fill="${C.sun}"/><g fill="#fff"><circle cx="66" cy="20" r="2.5"/><circle cx="300" cy="-50" r="2.5"/><circle cx="400" cy="6" r="2"/><circle cx="568" cy="30" r="2.5"/></g>` : `<circle cx="500" cy="-26" r="32" fill="${C.sun}"/>`}
+<path d="M-3000 400H4000V3000H-3000z" fill="${night ? '#5A67A8' : '#C9CFC6'}"/><path d="M-3000 400H4000v7H-3000z" fill="${night ? '#4A568F' : '#AEB6AB'}"/>
+${p.cooking ? `<path d="M${x + 44} 14h26v50h-26z" fill="${C.shade}"/><path d="M${x + 39} 10h36v9h-36z" fill="${C.ink}"/><g class="smoke" fill="${night ? '#DDE3FA' : '#fff'}"><circle cx="${x + 62}" cy="-8" r="11"/><circle cx="${x + 78}" cy="-26" r="15"/><circle cx="${x + 101}" cy="-48" r="19"/></g>` : ''}
+<path d="M${x} 58h${W}v342h${-W}z" fill="${C.wall}"/><path d="M${x - 7} 50h${W + 14}v12h${-W - 14}z" fill="${C.shade}"/>${wins(76)}${wins(134)}
+<path d="M${x - 14} 152h${W * .62}a16 16 0 0 1 16 16v10H${x - 14}z" fill="${C.wall}"/><path d="M${x - 14} 178h${W * .62 + 16}v6H${x - 14}z" fill="${C.shade}"/>
+<path d="M${x} 192h${W}v208h${-W}z" fill="${C.green}"/><text x="320" y="225" text-anchor="middle" font-family="Karantina" font-weight="700" font-size="40" fill="#fff">${sign}</text>
+<path d="M${wx} 262h${ww}v116h${-ww}z" fill="${night ? '#FFD66E' : '#FFF0B8'}"/>${p.alcohol ? `<path d="M${wx + 8} 306h${Math.min(ww - 16, 130)}v4H${wx + 8}z" fill="${C.ink}"/>${[C.green, C.red, '#1B6FA8', C.green, '#8A5A3C', C.red].map((c, i) => `<path d="M${wx + 16 + i * 20} 306v-18l4-5v-9h5v9l4 5v18z" fill="${c}"/>`).join('')}` : ''}
+${people}<path d="M${wx} 362h${ww}v16h${-ww}z" fill="#B5651D"/>
+<path d="M${doorX} 262h58v138h-58z" fill="${C.red}"/><path d="M${doorX + 9} 274h40v70h-40z" fill="${night ? '#FFD66E' : '#FFF0B8'}"/><circle cx="${doorX + 11}" cy="360" r="4" fill="${C.sun}"/>${awn}
+${p.outdoor ? table(x + 34, C.sun) + table(x + 156, C.red) : ''}</svg>`;
+}
+let slipSeen = null;
+function slipHTML(p) {
+  const rows = evalRules(p, null), Y = rows.filter(r => r.s === 'yes'), A = rows.filter(r => r.s === 'ask'), ids = Y.map(r => r.id), old = slipSeen; slipSeen = ids;
+  const a = isA(p), R2 = rows.find(r => r.id === 'R02'), days = R2.s === 'yes' ? [...R2.d.matchAll(/(\d+) (?:ימים|ימי|יום)/g)].pop()?.[1] : null;
+  return `<p class="sl-t">${a === null ? 'סוג הרישיון עוד לא ידוע' : a ? 'רישיון למסעדה, פריט 4.2 א׳' : 'רישיון לבית קפה, פריט 4.2 ב׳'}</p>
+<p class="sl-n"><b>${days ?? '?'}</b><span>${days ? 'ימים לקבלת היתר, לפי המדריך העירוני' : 'המסלול עוד לבירור'}</span></p>
+<p class="sl-c">${Y.length} דרישות חלות</p><ul>${Y.map(r => `<li${old && !old.includes(r.id) ? ' class="in"' : ''}>${esc(r.rule.t)}</li>`).join('')}</ul>${A.length ? `<p class="sl-a">ועוד ${A.length} לבירור</p>` : ''}`;
+}
+const wizProfile = () => { const w = state.open.wiz, k = wizKnown(w), m = w.menu || ''; return simProfile({ ...k, meat_fish: meatIn(m) ? true : NOFISH.test(m) ? false : null }); };
+const shopBox = p => `<div class="shop${p.after_midnight === true ? ' night' : ''}" id="shop">${shopSVG(p)}</div>`;
+function repaintShop(p) { const s = $('#shop'); if (s) { s.innerHTML = shopSVG(p); const n = p.after_midnight === true; s.classList.toggle('night', n); $('.hero')?.classList.toggle('night', n); document.body.classList.toggle('nt', n && state.tab === 'home'); } if ($('#slip')) $('#slip').innerHTML = slipHTML(p); }
+function drawHome() {
+  const p = simProfile(SIM), eg = (m, ids) => ids.map(i => { const c = CASES.find(x => x.id === i); return `<button data-eg="${m}:${i}">${esc(c.name)}</button>`; }).join('');
+  slipSeen = null;
+  main.innerHTML = `<section class="hero${SIM.after_midnight ? ' night' : ''}"><div class="w"><div class="ctl"><h1>מה צריך כדי לפתוח פה?</h1><p class="lead">שנו את העסק, וראו מיד אילו דרישות רישוי חלות עליו בתל אביב-יפו.</p>
+<label class="rng">שטח <b id="v-area_m2">${SIM.area_m2} מ״ר</b><input type="range" data-sim="area_m2" min="15" max="200" step="5" value="${SIM.area_m2}"></label>
+<label class="rng">מקומות ישיבה <b id="v-seats">${SIM.seats}</b><input type="range" data-sim="seats" min="0" max="120" step="5" value="${SIM.seats}"></label>
+<div class="tog">${SIMQ.map(([k, l]) => `<label><input type="checkbox" data-sim="${k}"${SIM[k] ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+${shopBox(p)}<div class="slipw"><div class="slip" id="slip" aria-live="polite">${slipHTML(p)}</div><button class="go" id="simgo">להמשיך עם העסק הזה</button></div></div></section>
+<div class="ways"><section class="wy-c"><h2>כבר יש לכם עסק?</h2><p>לפני שמרחיבים, מחליפים תפריט או מוציאים שולחנות: בדקו אם השינוי דורש בקשה חדשה.</p><button class="go" data-tab="change">בדיקת שינוי בעסק</button><p class="tryl">או לראות דוגמה</p><div class="tries">${eg('change', ['B1', 'B3', 'B4'])}</div></section>
+<section class="wy-d"><h2>עובדים במחלקת הרישוי?</h2><p>הדביקו פנייה וקבלו תיק: מה צורף, מה חסר, וטיוטת תשובה שמחכה לאישור שלכם.</p><button class="go" data-tab="desk">בדיקת פנייה</button><p class="tryl">או לראות דוגמה</p><div class="tries">${eg('desk', ['C2', 'C3', 'C4'])}</div></section></div>
+<p class="how">ה-AI קורא את מה שכתבתם ומצטט כל עובדה. ${RULES.length} כללים בקוד קובעים מה חל, כל אחד עם מקור. ההחלטה נשארת אצל אנשים. <button class="lnk" data-tab="rules">כל הכללים והמקורות</button></p>`;
+}
+function simToWiz() {
+  const b = v => v ? '1' : '0';
+  Object.assign(state.open, { wiz: { ...state.open.wiz, area_m2: String(SIM.area_m2), seats: String(SIM.seats), cooking: b(SIM.cooking), outdoor: b(SIM.outdoor), after_midnight: b(SIM.after_midnight), alcohol: b(SIM.alcohol), menu: SIM.meat_fish ? 'קפה, כריכים ומנות עם בשר.' : 'קפה, מאפים, כריכי גבינה וסלטים. בלי בשר ובלי דגים.' }, step: 0, free: false, view: false, res: null, error: '' }); save(); location.hash = 'open';
+}
+document.addEventListener('input', e => {
+  const k = e.target.dataset?.sim; if (k) { SIM[k] = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value); const v = $('#v-' + k); if (v) v.textContent = k === 'area_m2' ? SIM[k] + ' מ״ר' : SIM[k]; repaintShop(simProfile(SIM)); }
+  else if (e.target.dataset?.w) setTimeout(() => $('#shop') && repaintShop(wizProfile()));
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'simgo') simToWiz();
+  // דוגמה מדף הבית: עוברים למסך, טוענים אותה ומריצים
+  if (b.dataset.eg) { const [m, id] = b.dataset.eg.split(':'); if (m === 'desk') Object.assign(D, { dv: 'new', cid: null, res: null }); show(m); history.replaceState(null, '', '#' + m); loadCase(m, id).then(() => go(m)); }
+});
+// פרטים שנפתחו נשארים פתוחים אחרי סימון ״טופל״
+const OPENED = new Set();
+document.addEventListener('toggle', e => { const r = e.target.dataset?.r; if (r) OPENED[e.target.open ? 'add' : 'delete'](r); }, true);
+addEventListener('beforeprint', () => document.querySelectorAll('details[data-r]').forEach(d => d.open = true));
+async function loadCase(m, id) {
+  const c = CASES.find(x => x.id === id); if (state[m].busy) return;
+  if (m === 'desk') { D.cid = null; D.files = []; D.ferr = ''; D.stale = null; if (c.files) { try { D.files = await loadSamples(c.files); } catch { D.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); }
+  $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' });
+}
 const show = t => { state.tab = TABS[t] ? t : 'home'; draw(); scrollTo(0, 0); };
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 document.addEventListener('click', async e => {
@@ -330,7 +396,7 @@ document.addEventListener('click', async e => {
   else if (b.id === 'runlive') runAll('live');
   else if (b.id === 'runlast') runAll('last');
   else if (b.dataset.one) runAll(b.dataset.one);
-  else if (b.dataset.case) { const c = CASES.find(x => x.id === b.dataset.case); if (state[m].busy) return; if (m === 'desk') { D.cid = null; state.desk.files = []; state.desk.ferr = ''; state.desk.stale = null; if (c.files) { try { state.desk.files = await loadSamples(c.files); } catch { state.desk.ferr = 'קובצי הדוגמה לא נטענו. נסו שוב.'; } } drawFiles(); } $('#in-' + m).value = state[m].input = c.input; state[m].res = null; state[m].error = ''; save(); paint(m); $('#in-' + m).scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.case) loadCase(m, b.dataset.case);
   else if (b.dataset.rm) { const s = state.desk, [f] = s.files.splice(+b.dataset.rm, 1); if (s.stale) s.stale = s.stale.filter(n => n !== f.name); drawFiles(); }
   else if (b.id === 'skeep' || b.id === 'sdrop') { const s = state.desk, now = $('#in-desk').value.trim(); if (b.id === 'sdrop') s.files = s.files.filter(f => !f.used || f.used === now); else for (const f of s.files) f.keep = now; s.stale = null; drawFiles(); go('desk'); }
   else if (b.id === 'prn') print();
