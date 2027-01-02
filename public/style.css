@@ -110,7 +110,7 @@ td select{min-height:46px;font-weight:800;padding:4px 8px}select.s-present{backg
 select option{background:#fff;color:var(--ink)}td[class^=s-]{white-space:nowrap}
 .s-present{color:var(--ok);font-weight:800}.s-missing,.s-defect{color:var(--red);font-weight:800}.s-unclear{color:#7a5600;font-weight:800}
 .note{background:var(--leaf);padding:14px 18px;margin:0 0 16px}.note ul{margin:4px 0 0;padding-inline-start:20px}.note .ghost{margin-inline-start:8px}#diff{background:var(--pink)}
-.draft{border:2px solid var(--ink);padding:20px;margin-top:30px}.draft textarea{min-height:260px;margin-top:8px}
+.draft{border:2px solid var(--ink);padding:20px;margin-top:30px}.draft textarea{min-height:260px;margin-top:8px}.foot{border:2px solid var(--ink);border-top:0;background:var(--leaf);padding:8px 14px}
 .chk{display:flex;gap:12px;align-items:center;min-height:52px;cursor:pointer;font-weight:700}
 #sbox:focus{outline:none}#sbox p{margin:8px 0}
 .move{background:var(--leaf);padding:20px;margin-top:22px}.move ul{margin:4px 0 0;padding-inline-start:20px}

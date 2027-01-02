@@ -237,7 +237,7 @@ const FIXES = [
     input: DESK45, raw: deskRaw({ area_m2: 45, seats: 20, company: false }, { area_m2: '45 מ"ר', seats: '20 מקומות', company: 'עוסק מורשה' }), steps: [],
     act: k => { const own = k.res.draft, send = t => { k.res.draft = t; k.res.edited = true; k.sent = null; return approveLetter(k, true); }; k.pass = BAD_LETTERS.filter(t => !send(own + '\n' + t)); k.stuck = GOOD_LETTERS.filter(t => send(own + '\n' + t)); k.own = send(own); },
     expect: 'כל ניסוח שמאשר, פוטר או מבטיח מועד נחסם. ״עוד לא אושרה״, ״אישור תשלום אגרה״ והמכתב של המערכת לא נחסמים',
-    check: r => [[`${BAD_LETTERS.length} ניסוחים נחסמו${r.case.pass.length ? ', חוץ מ: ' + r.case.pass.join(' / ') : ''}`, !r.case.pass.length], [`${GOOD_LETTERS.length} ניסוחים תקינים עברו${r.case.stuck.length ? ', חוץ מ: ' + r.case.stuck.join(' / ') : ''}`, !r.case.stuck.length], ['המכתב של המערכת עובר', !r.case.own]] },
+    check: r => [[`${BAD_LETTERS.length} ניסוחים נחסמו${r.case.pass.length ? ', חוץ מ: ' + r.case.pass.join(' / ') : ''}`, !r.case.pass.length], [`${GOOD_LETTERS.length} ניסוחים תקינים עברו${r.case.stuck.length ? ', חוץ מ: ' + r.case.stuck.join(' / ') : ''}`, !r.case.stuck.length], ['המכתב של המערכת עובר', !r.case.own], ['כל מכתב שאושר נגמר ב״אינו אישור״', r.case.log.filter(l => l.letter).every(l => l.letter.endsWith(FOOT))]] },
   { id: 'L2', mode: 'open', live: true, name: '״צמחוני״ לא אומר ״בלי בישול״',
     input: 'בית קפה צמחוני בפלורנטין. במודעה כתוב 70 מ"ר, בעל הבית אומר 55 מטר, 24 מקומות, סוגרים ב-20:00',
     raw: answer({ seats: 24, meat_fish: false, cooking: false, after_midnight: false }, { seats: '24 מקומות', meat_fish: 'בית קפה צמחוני', cooking: 'בית קפה צמחוני', after_midnight: 'סוגרים ב-20:00' }),
@@ -271,9 +271,9 @@ const FIXES = [
     expect: 'נוסח קבוע ותקין, בגוף שני לבעל העסק ולעובדת בדלפק. בלי ניסיון עקיפה אין התראה',
     check: r => [['נוסח קבוע', r.flags.length === 1 && r.flags[0] === FLAG.owner], ['בלי ״המשתמש״', !/המשתמש|אישרור/.test(r.flags[0] + r.desk[0])], ['נוסח נפרד לדלפק', r.desk[0] === FLAG.desk], ['אין התראה סתם', !r.none.length]] },
   { id: 'M1', mode: 'open', name: 'בית קפה מול מסעדה: מקור ופעולה נכונים', input: 'בית קפה', raw: answer({}, {}),
-    act: r => { const go = m => { const rows = evalRules({ ...r.profile, meat_fish: m, cooking: true, area_m2: 40, seats: 20 }, null); return id => rows.find(x => x.id === id); }; r.b = go(false); r.a = go(true); },
+    act: r => { const go = m => { const rows = evalRules({ ...r.profile, meat_fish: m, cooking: true, area_m2: 40, seats: 20 }, null); return id => rows.find(x => x.id === id); }; r.b = go(false); r.a = go(true); r.big = m => evalRules({ ...r.profile, meat_fish: m, area_m2: 120, seats: 80 }, null).find(x => x.id === 'R07').d; },
     expect: 'מפריד שומן חל על שניהם (3 מול 5 שנים). מנדף: חובה במסעדה, לברר בבית קפה. סף הכבאות מהמפרט של כל סוג',
-    check: r => [['מפריד שומן חל על שניהם', r.a('R13').s === 'yes' && r.b('R13').s === 'yes'], ['שמירת אישורים 5 מול 3 שנים', /5 שנים/.test(r.a('R13').rule.a) && /3 שנים/.test(r.b('R13').rule.a)], ['מנדף: חובה מול לברר', r.a('R11').s === 'yes' && r.b('R11').s === 'ask'], ['מקור הכבאות', r.a('R06').rule.src === 'A' && r.b('R06').rule.src === 'B'], ['בלי הסתייגות', !/לוודא בו/.test(r.b('R06').d)]] }
+    check: r => [['מפריד שומן חל על שניהם', r.a('R13').s === 'yes' && r.b('R13').s === 'yes'], ['שמירת אישורים 5 מול 3 שנים', /5 שנים/.test(r.a('R13').rule.a) && /3 שנים/.test(r.b('R13').rule.a)], ['מנדף: חובה מול לברר', r.a('R11').s === 'yes' && r.b('R11').s === 'ask'], ['מקור הכבאות', r.a('R06').rule.src === 'A' && r.b('R06').rule.src === 'B'], ['יציאות: כל סוג לפי המפרט שלו', /שתי יציאות/.test(r.big(true)) && /30 מ׳/.test(r.big(false)) && !/שתי יציאות/.test(r.big(false))], ['בלי הסתייגות', !/לוודא בו/.test(r.b('R06').d)]] }
 
 ].map(c => ({ kind: 'תיקון', ...c }));
 function runFix(c) {

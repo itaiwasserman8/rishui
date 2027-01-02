@@ -60,13 +60,16 @@ function addRound(c, input, next) {
   mergeRound(c.res, next); c.moved = false; c.res.saved = next.saved;
   stamp(c, 'התקבלה השלמה', { text: input, files: (next.files || []).map(f => f.name), list: diffLines(c.res.diff), flags: next.flags.length });
 }
+// שורה קבועה בסוף כל מכתב. היא לא חלק מהטקסט שעורכים, ולכן אי אפשר למחוק אותה
+const FOOT = 'מכתב זה אינו אישור או רישיון.';
+const fullLetter = t => `${String(t).trimEnd()}\n\n${FOOT}`;
 // אישור מכתב: רק עובדת, רק אחרי שסימנה שקראה, ולעולם לא מכתב שמאשר רישיון
 function approveLetter(c, read) {
   if (!read) return 'צריך לסמן שקראת את המכתב.';
   if (!String(c.res.draft).trim()) return 'המכתב ריק.';
   const ban = banned(c.res.draft); if (ban) return `המכתב כולל ניסוח שמאשר, פוטר או מבטיח מועד: ״${ban}״. מהמסך הזה אי אפשר לשלוח אישור כזה.`;
   if (c.sent?.text === c.res.draft) return 'המכתב הזה כבר אושר.';
-  c.sent = { at: Date.now(), text: c.res.draft }; stamp(c, 'עובדת אישרה מכתב', { letter: c.res.draft });
+  c.sent = { at: Date.now(), text: c.res.draft }; stamp(c, 'עובדת אישרה מכתב', { letter: fullLetter(c.res.draft) });
   return '';
 }
 function moveOn(c) {
