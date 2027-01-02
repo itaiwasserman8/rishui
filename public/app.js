@@ -71,6 +71,8 @@ async function run(mode, input, onText, signal, known, files = [], follow = null
         // לדוגמה מובנית יש תשובה שמורה. היא מוצגת עם הודעה, והבקרה בקוד רצה עליה מחדש
         const old = !state.tests.running && e?.name !== 'AbortError' && SAVED.items[savedKey(mode, input, files.map(f => f.name))];
         if (old) { text = old; saved = SAVED.at; break; }
+        // בשאלון התשובות הסגורות כבר אצלנו, ואת התפריט הקוד יודע לקרוא. לכן יש דוח גם בלי AI, עם הודעה
+        if (mode === 'open' && known && Object.keys(known).length && e?.name !== 'AbortError') { const res = process(mode, { scope: 'in', profile: {}, evidence: {} }, input, known, [], null); res.noai = true; return res; }
         throw e;
       }
       await new Promise((ok, no) => { const t = setTimeout(ok, 4000); signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('stopped', 'AbortError')); }, { once: true }); });
@@ -81,7 +83,7 @@ async function run(mode, input, onText, signal, known, files = [], follow = null
   }
 }
 const ERR = { no_key: 'חסר מפתח Gemini. ב-AI Studio מגדירים אותו ב-Settings, תחת Secrets, בשם GEMINI_API_KEY.', rate_limited: 'יש כרגע עומס. נסו שוב בעוד דקה.', bad_json: 'התשובה חזרה בצורה לא תקינה ולכן לא הוצגה. נסו שוב.', stop: 'הבדיקה נעצרה.' };
-const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'משהו השתבש והבדיקה לא הושלמה. נסו שוב.');
+const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'ה-AI לא ענה. נסו שוב בעוד דקה, או בחרו אחת מהדוגמאות.');
 
 const srcLine = r => [r.src, r.src2].filter(Boolean).map((k, i) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${i === 0 && r.pg ? `, ${/^\d/.test(r.pg) ? 'עמ׳ ' : ''}${r.pg}` : ''} (${SOURCES[k].date})`).join(' · ');
 const noteHTML = n => `<p class="why"><b>${esc(n.t)}</b> ${esc(n.d)}</p><p class="src">מקור: ${n.src.map(([k, at]) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>, ${at} (${SOURCES[k].date})`).join(' · ')}</p>`;
@@ -196,7 +198,7 @@ function paint(m) {
   if (inCase) { $('#cerr').textContent = s.error || ''; $('#cst').innerHTML = stTag(inCase); $('#log').innerHTML = logHTML(inCase); }
   out.innerHTML = s.busy ? `<div class="empty"><p class="verdict">קורא ומצליב מול ${RULES.length} דרישות</p><p id="prog">${esc(s.prog || 'מתחיל')}</p></div>`
     : s.error && !inCase ? `<p class="msg">${esc(s.error)}</p>`
-    : s.res ? (s.res.saved ? `<p class="msg" id="saved"><b>Google לא ענתה עכשיו.</b> זו תשובת AI ששמרנו לדוגמה הזאת ב-${esc(s.res.saved)}. הבדיקה בקוד רצה עליה מחדש.</p>` : '') + resultHTML(m, s.res)
+    : s.res ? (s.res.saved ? `<p class="msg" id="saved"><b>Google לא ענתה עכשיו.</b> זו תשובת AI ששמרנו לדוגמה הזאת ב-${esc(s.res.saved)}. הבדיקה בקוד רצה עליה מחדש.</p>` : '') + (s.res.noai ? '<p class="msg" id="noai"><b>ה-AI לא זמין עכשיו.</b> הדוח חושב מהתשובות שלכם בשאלון, ואת התפריט קרא הקוד. בדקו את ״מה הבנו״ בסוף הדוח.</p>' : '') + resultHTML(m, s.res)
     : `<div class="empty"><b>מה תקבלו</b><ol>${MODES[m].get.map(x => `<li>${x}</li>`).join('')}</ol></div>`;
 }
 async function go(m, text, known) {
@@ -223,7 +225,10 @@ async function go(m, text, known) {
     }
   } catch (e) { s.error = errText(e); }
   clearInterval(tick); s.busy = false; save(); if (m === 'desk' && state.tab === m) draw(); else paint(m);
+  if (state.tab === m && !s.error) seeResult();
 }
+// כשהתוצאה מוכנה היא תמיד על המסך
+function seeResult() { const t = $('#out')?.getBoundingClientRect().top; if (t !== undefined && (t < 0 || t > innerHeight * .5)) $('#out').scrollIntoView({ block: 'start' }); }
 async function goCase() {
   const c = caseNow(), files = D.files || [], input = $('#in-desk').value.trim() || (files.length ? 'מצורפים קבצים להשלמת הבקשה.' : '');
   if (input.length < 12) { D.error = 'הדביקו את ההודעה של המבקש, או צרפו קובץ.'; return paint('desk'); }
@@ -233,7 +238,7 @@ async function goCase() {
     const next = await run('desk', input, null, ctl.signal, {}, files, { files: !!c.res.files || files.length > 0 });
     addRound(c, input, next); saveCases(); Object.assign(D, { files: [], finput: '' });
   } catch (e) { if (D.ctl === ctl) D.error = errText(e); }
-  clearInterval(tick); if (D.ctl !== ctl) return; D.busy = false; save(); if (state.tab === 'desk') draw();
+  clearInterval(tick); if (D.ctl !== ctl) return; D.busy = false; save(); if (state.tab === 'desk') { draw(); if (!D.error) seeResult(); }
 }
 const pack = r => r && JSON.stringify({ ...r, rows: undefined, asking: false });
 const save = () => { try { sessionStorage.setItem('rb', JSON.stringify({ inputs: Object.fromEntries(Object.keys(MODES).map(k => { const { input, wiz, step, free, view, res, cid, dv, finput } = state[k]; return [k, { input, wiz, step, free, cid, dv, finput, view: view && !!res, res: k === 'desk' && cid ? undefined : pack(res) }]; })) })); } catch {} };
@@ -326,9 +331,13 @@ function slipHTML(p) {
 <p class="sl-n"><b>${days ?? '?'}</b><span>${days ? 'ימים לקבלת היתר, לפי המדריך העירוני' : 'המסלול עוד לבירור'}</span></p>
 <p class="sl-c">${Y.length} דרישות חלות</p><ul>${Y.map(r => `<li${old && !old.includes(r.id) ? ' class="in"' : ''}>${esc(r.rule.t)}</li>`).join('')}</ul>${A.length ? `<p class="sl-a">ועוד ${A.length} לבירור</p>` : ''}`;
 }
+function miniHTML(p, before) {
+  const Y = evalRules(p, null).filter(r => r.s === 'yes'), d = $('.sl-n b')?.textContent, n = before && Y.filter(r => !before.includes(r.id)).pop();
+  return `<b>${Y.length} דרישות${d && d !== '?' ? `, ${d} ימים` : ''}</b>${n ? `<span>נוסף: ${esc(n.rule.t)}</span>` : ''}`;
+}
 const wizProfile = () => { const w = state.open.wiz, k = wizKnown(w), m = w.menu || ''; return simProfile({ ...k, meat_fish: meatIn(m) ? true : NOFISH.test(m) ? false : null }); };
 const shopBox = p => `<div class="shop${p.after_midnight === true ? ' night' : ''}" id="shop">${shopSVG(p)}</div>`;
-function repaintShop(p) { const s = $('#shop'); if (s) { s.innerHTML = shopSVG(p); const n = p.after_midnight === true; s.classList.toggle('night', n); $('.hero')?.classList.toggle('night', n); document.body.classList.toggle('nt', n && state.tab === 'home'); } if ($('#slip')) $('#slip').innerHTML = slipHTML(p); }
+function repaintShop(p) { const s = $('#shop'); if (s) { s.innerHTML = shopSVG(p); const n = p.after_midnight === true; s.classList.toggle('night', n); $('.hero')?.classList.toggle('night', n); document.body.classList.toggle('nt', n && state.tab === 'home'); } const was = slipSeen; if ($('#slip')) $('#slip').innerHTML = slipHTML(p); if ($('#mini')) $('#mini').innerHTML = miniHTML(p, was); }
 function drawHome() {
   const p = simProfile(SIM), eg = (m, ids) => ids.map(i => { const c = CASES.find(x => x.id === i); return `<button data-eg="${m}:${i}">${esc(c.name)}</button>`; }).join('');
   slipSeen = null;
@@ -336,10 +345,11 @@ function drawHome() {
 <label class="rng">שטח <b id="v-area_m2">${SIM.area_m2} מ״ר</b><input type="range" data-sim="area_m2" min="15" max="200" step="5" value="${SIM.area_m2}"></label>
 <label class="rng">מקומות ישיבה <b id="v-seats">${SIM.seats}</b><input type="range" data-sim="seats" min="0" max="120" step="5" value="${SIM.seats}"></label>
 <div class="tog">${SIMQ.map(([k, l]) => `<label><input type="checkbox" data-sim="${k}"${SIM[k] ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
-${shopBox(p)}<div class="slipw"><div class="slip" id="slip" aria-live="polite">${slipHTML(p)}</div><button class="go" id="simgo">להמשיך עם העסק הזה</button></div></div></section>
+${shopBox(p)}<div class="slipw"><div class="slip" id="slip" aria-live="polite">${slipHTML(p)}</div><button class="go" id="simgo">להמשיך עם העסק הזה</button></div></div><button class="mini" id="mini" aria-hidden="true" tabindex="-1"></button></section>
 <div class="ways"><section class="wy-c"><h2>כבר יש לכם עסק?</h2><p>לפני שמרחיבים, מחליפים תפריט או מוציאים שולחנות: בדקו אם השינוי דורש בקשה חדשה.</p><button class="go" data-tab="change">בדיקת שינוי בעסק</button><p class="tryl">או לראות דוגמה</p><div class="tries">${eg('change', ['B1', 'B3', 'B4'])}</div></section>
 <section class="wy-d"><h2>עובדים במחלקת הרישוי?</h2><p>הדביקו פנייה וקבלו תיק: מה צורף, מה חסר, וטיוטת תשובה שמחכה לאישור שלכם.</p><button class="go" data-tab="desk">בדיקת פנייה</button><p class="tryl">או לראות דוגמה</p><div class="tries">${eg('desk', ['C2', 'C3', 'C4'])}</div></section></div>
 <p class="how">ה-AI קורא את מה שכתבתם ומצטט כל עובדה. ${RULES.length} כללים בקוד קובעים מה חל, כל אחד עם מקור. ההחלטה נשארת אצל אנשים. <button class="lnk" data-tab="rules">כל הכללים והמקורות</button></p>`;
+  $('#mini').innerHTML = miniHTML(p);
 }
 function simToWiz() {
   const b = v => v ? '1' : '0';
@@ -352,6 +362,7 @@ document.addEventListener('input', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'simgo') simToWiz();
+  if (b.id === 'mini') $('#slip').scrollIntoView({ block: 'start', behavior: 'smooth' });
   // דוגמה מדף הבית: עוברים למסך, טוענים אותה ומריצים
   if (b.dataset.eg) { const [m, id] = b.dataset.eg.split(':'); if (m === 'desk') Object.assign(D, { dv: 'new', cid: null, res: null }); show(m); history.replaceState(null, '', '#' + m); loadCase(m, id).then(() => go(m)); }
 });
