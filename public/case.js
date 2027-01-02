@@ -23,6 +23,7 @@ function mergeRound(prev, next) {
   const got = [], seen = [];
   cur.docs.forEach((d, i) => {
     const n = next.docs[i].base, known = d.base.s !== 'missing';
+    if (next.docs[i].asked && !n.file) return void seen.push(d.t); // רק שאלו עליו: המצב נשמר
     if (n.s === 'missing') { if (!known && n.quote) d.base = { ...n, text: next.text }; return; }
     if (n.s === 'unclear' && !n.file && known) return void seen.push(d.t); // הוזכר בלי לומר שצורף: המצב הקודם נשמר, והעובדת מקבלת הערה
     d.base = { ...n, text: next.text }; delete d.hand; got.push(d.id);
@@ -37,7 +38,7 @@ function mergeRound(prev, next) {
   cur.diff = { docs, facts: facts.map(([k, a, b]) => `${FIELDS[k][0]}: ${factText(k, a)} ← ${factText(k, b)}`), again: cur.docs.filter(d => got.includes(d.id) && was[d.id] === now[d.id]).map(d => d.t), seen };
   return cur;
 }
-const diffLines = d => !d ? [] : [...d.docs.map(x => x.from === 'no' ? `${x.t}: נדרש עכשיו, ${DOCSTAT[x.to]}` : x.to === 'no' ? `${x.t}: כבר לא נדרש` : `${x.t}: ${DOCSTAT[x.from]} ← ${DOCSTAT[x.to]}`), ...d.facts, ...d.again.map(t => `${t}: התקבל שוב, המצב לא השתנה`), ...(d.seen || []).map(t => `${t}: הוזכר בהודעה, אבל לא ברור מה השתנה. כדאי לקרוא`)];
+const diffLines = d => !d ? [] : [...d.docs.map(x => x.from === 'no' ? `${x.t}: נדרש עכשיו, ${DOCSTAT[x.to]}` : x.to === 'no' ? `${x.t}: כבר לא נדרש` : `${x.t}: ${DOCSTAT[x.from]} ← ${DOCSTAT[x.to]}`), ...d.facts, ...d.again.map(t => `${t}: התקבל שוב, המצב לא השתנה`), ...(d.seen || []).map(t => `${t}: הוזכר בהודעה, והמצב נשמר. כדאי לקרוא`)];
 const openDocs = res => res.docs.filter(d => d.need !== 'no' && d.s !== 'present');
 // אילו דברים עוצרים את התיק. רשימה ריקה: אפשר להעביר
 function blockers(c) {
@@ -63,7 +64,7 @@ function addRound(c, input, next) {
 function approveLetter(c, read) {
   if (!read) return 'צריך לסמן שקראת את המכתב.';
   if (!String(c.res.draft).trim()) return 'המכתב ריק.';
-  if (isBanned(c.res.draft)) return 'המכתב כולל ניסוח שמאשר בקשה או פוטר מרישיון. מהמסך הזה אי אפשר לשלוח אישור כזה.';
+  const ban = banned(c.res.draft); if (ban) return `המכתב כולל ניסוח שמאשר, פוטר או מבטיח מועד: ״${ban}״. מהמסך הזה אי אפשר לשלוח אישור כזה.`;
   if (c.sent?.text === c.res.draft) return 'המכתב הזה כבר אושר.';
   c.sent = { at: Date.now(), text: c.res.draft }; stamp(c, 'עובדת אישרה מכתב', { letter: c.res.draft });
   return '';

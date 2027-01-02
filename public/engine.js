@@ -146,6 +146,7 @@ const canFishIn = input => said(input, CANFISH)?.q || (/שימורי (דגים|�
 const COOKS = "פלנצ['׳’]?ה|גריל|מנגל|טיגון|טוגן|מטגנים|מטגנת|מטגן|מטוגן|מטוגנת|מטוגנים|מטוגנות|צ['׳’]יפס|בישול|בישולים|מבשלים|מבשלת|מבשל|מבושל|מבושלת|מבושלים|מחבת|ווק|כיריים|על האש|fry|fried|frying|grill|grilled|cook|cooking|pan|wok";
 const cookingIn = input => said(input, COOKS, /טוסטר|toaster/)?.q || '';
 const nocookIn = input => (/(?:בלי|ללא|אין|לא)\s+(?:טיגון\s*(?:ו|או|ו?בלי|ו?ללא)\s*)?(?:בישול|מבשלים|מבשלת)|no cooking|without cooking/i.exec(input) || [''])[0];
+const NOCOOKQ = /בישול|מבשל|טיגון|מטגנ|cook|fry|מאפ|עוג|קרואסונ|כריכ|סנדוויצ|סלט|גליד|יוגורט|מיצ|שתי(?:י|ה)|רק (?:ה?קפה|תה)|קפה (?:בלבד|ותה)|חימום|פריסה|pastr|sandwich|salad/i;
 const OVEN = /תנור|אפוי|אפויה|אפויים|oven|baked/i;
 // "חלבי" לא אומר דבר על דגים, ולפי מדריך העירייה (עמ׳ 38) דגים הם שקובעים
 const DAIRY = /(?:^|[^א-ת])[והבל]?חלבי(?:ת|ים|ות)?(?![א-ת])/;
@@ -162,6 +163,9 @@ function numError(k, v) {
   if (k === 'area_m2') return n > 0 ? '' : 'השטח חייב להיות גדול מ-0';
   return n < 0 ? 'המספר לא יכול להיות שלילי' : '';
 }
+// מספר חריג לבית קפה או מסעדה קטנה. זו לא דרישה ולא סף חוקי: רק שואלים, ולא חוסמים
+const ODD = { area_m2: 1000, seats: 500, people: 1000 };
+const numOdd = (k, v) => ODD[k] && v !== null && v !== '' && Number(v) > ODD[k] ? 'בטוחים שזה המספר?' : '';
 // עובדה בלי ציטוט שנמצא בטקסט המקורי נמחקת
 function cleanProfile(raw, evidence, input, log) {
   const out = {};
@@ -238,6 +242,8 @@ function refine(res, raw, input, mode, log) {
   if (cook) { if (p.cooking !== true) set('cooking', true, cook); }
   else if (nocookIn(input)) { if (p.cooking !== false) set('cooking', false, nocookIn(input)); }
   else if (p.cooking !== null && OVEN.test(input) && p.meat_fish !== false) drop(p, 'cooking');
+  // "בלי בישול" רק כשהציטוט מדבר על בישול או על מה שמגישים. "בית קפה צמחוני" לא אומר דבר על בישול
+  for (const o of [p, b].filter(Boolean)) if (o.cooking === false && !nocookIn(input) && !NOCOOKQ.test((o === b && (raw.evidence?.['before.cooking'] || raw.evidence?.before_cooking)) || raw.evidence?.cooking || '')) { if (o === p) drop(p, 'cooking'); else o.cooking = null; }
   const times = closingTimes(input);
   if (times.length) {
     const late = times.find(x => x.late), v = !!late, q = (late || times[0]).q, mixed = new Set(times.map(x => x.late)).size > 1;
@@ -318,21 +324,74 @@ const evalRules = (p, changes) => RULES.map(r => {
   const v = r.f(p, changes);
   const d = r.d(p, changes);
   // core: הדרישה עצמה, בלי הערות ובלי מספרים שלא משנים אותה. לפיו נקבע מה באמת השתנה
-  return { id: r.id, s: v === true ? 'yes' : v === false ? 'no' : 'ask', d, core: r.core ? r.core(p, changes) : d, rule: r };
+  return { id: r.id, s: v === true ? 'yes' : v === false ? 'no' : 'ask', d, core: r.core ? r.core(p, changes) : d, rule: r.by ? { ...r, ...r.by(p) } : r };
 });
-const BAN = /(הבקשה|הרישיון|העסק)( שלכם| שלך)? (אושרה|אושר|מאושרת|מאושר)|אין (צורך|חובה) (ב|להגיש )?(רישיון|בקשה)|(מותר|אפשר|ניתן|רשאים) (לכם |לך )?לפתוח את העסק/;
-// משפט שמבטיח אישור או פטור נחסם, אלא אם הוא שולל זאת ("לא נוכל לכתוב שאין צורך...")
-const isBanned = text => String(text || '').split(/[.!?\n]/).some(x => { const m = x.match(BAN); return m && !/(^|\s)(לא|איננו|אינני|אי אפשר|אין באפשרותנו)(\s|$)/.test(x.slice(0, m.index)); });
+// ניסוח שמאשר בקשה או רישיון, מתיר לפתוח, מבטיח פטור או מבטיח מועד. נבדק משפט אחר משפט, ולכל סוג יש החרגות:
+// שלילה ("עוד לא אושרה"), תנאי ("לאחר שהבקשה תאושר") ומסמכים ששמם "אישור" ("אישור תשלום אגרה")
+const B = '(?<![א-ת])', E = '(?![א-ת])', W = '(?:\\S+ )';
+const ASKED = `${B}ו?[שכ]?ש?(?:ה?בקשה|בקשת(?:ך|כם|כן)|ה?רי?שיון|רי?שיונ(?:ך|כם|כן)|ה?היתר|היתר(?:ך|כם|כן)|ה?תיק|תיק(?:ך|כם)|ה?עסק|עסק(?:ך|כם|כן)|בית הקפה|ה?מסעדה|ה?אישור)${E}`;
+const PERMIT = `(?:ה|ב|ל)?(?:רי?שיון|רי?שיונ(?:ך|כם)|היתר|אישור(?! ?(?:על |של )?(?:ה?תשלום|ה?אגרה|כבאות|כיבוי|נגישות|מטפ|חשמל|גז|יועץ|מורשה|קבלה|פינוי|בנק|מ ?יועץ|קבלת|הגעה|מסירה))|אור ירוק)${E}`;
+const FILL = '(?:(?:שלכם|שלך|שלכן|לרי?שיון|עסק|העסק|הזאת|הזו|הזה|כבר|היום|סופית|עקרונית|עכשיו|בזאת|היא|הוא|הינה|הינו|לבית|הקפה|קפה|למסעדה|נמצאה|נמצא|עברה?|ו?תקינה?|שהגשתם|שהגשת|שהוגשה) )';
+const YOU = '(?:אתם|אתן|את|אתה|הינכם|הנכם|העסק|עסקכם|בית הקפה|המסעדה)';
+const WHEN = '(?:מחר|מחרתיים|היום|הערב|השבוע|החודש|בקרוב|בימים|בשבוע|בחודש|בעוד|תוך|בתוך|עד (?:יום|סוף|ה|ל|\\d)|ביום|\\d)';
+const OPEN = '(?:לפתוח(?! (?:את )?(?:ה?פני|ה?בקשה|ה?תיק|ה?קובץ|ה?מסמ|ה?קישור|ה?חשבון|בקשה))|להפעיל|לפעול|לארח|להתחיל (?:לעבוד|לפעול|למכור|לארח|להגיש אוכל|בעבודה|את העבודה|להפעיל|בהפעלה)|להתחיל$|לעבוד$)';
+const BANS = [
+  ['ok', `${ASKED} ${W}{0,4}?(?:אושרה|אושר|הונפקה?|ניתן|הוענקה?|אישרנו|אישרתי)${E}`],
+  ['ok', `${ASKED} ${FILL}{0,4}(?:מאושרת?|מוכן|בדרך אליכם)${E}`],
+  ['ok', `${B}ו?[שכ]?ש?(?:אושרה|אושר|אישרנו|אישרתי|אישרו|מאשרת?|מאשרים|מאשרות|הנפקנו|הונפק)${E} (?:(?:לכם|לך|לכן|לכולכם|את|בזאת|כבר|היום|סופית) ){0,3}(?!קבלת|שקיבל|שהתקבל)(?:ה?בקשה|ה?בקשת(?:ך|כם|כן)|${PERMIT}|ה?פתיחה|פתיחת|ה?עסק|לפתוח|להפעיל|לפעול)(?![א-ת])(?! (?:התקבל|הגיע))`],
+  ['ok', `${B}ו?(?:קיבלתם|קיבלת|קבלתם|קבלת|יש לכם|יש לך|ניתן לכם|ניתן לך|נתנו לכם|נתנו לך|אנחנו נותנים לכם|מצורף לכם|הנה) (?:את )?ה?${PERMIT}`],
+  ['open', `${B}ו?[שכ]?ש?(?:מותר|אפשר|ניתן|רשאי(?:ם|ת|ות)?|תוכלו|תוכל|תוכלי|יכול(?:ים|ה|ות)?|מוזמנ(?:ים|ת|ות)?|אין מניעה|אין בעיה) (?:(?:לכם|לך|לכן|כבר|היום|עכשיו|מעכשיו|ממחר|מחר|בהחלט|להמשיך|אתם|ו) ){0,3}${OPEN}`],
+  ['open', `${B}ו?(?:תתחילו|התחילו|תפתחו|פתחו|תפעילו) (?:לעבוד|לפעול|למכור|את העסק|את המקום|את בית הקפה|את המסעדה)`],
+  ['ex', `${B}ו?[שכ]?ש?${YOU}(?: ${W}{0,2}?)? ?פטור(?:ים|ה|ות)?${E}`],
+  ['ex', `${B}ו?[שכ]?ש?פטור(?:ים|ה|ות)? (?:לכם |לך )?מ(?: ?ה)?-? ?(?:כיבוי|כבאות|נגישות|רי?שיון|רי?שוי|בקשה|הגשת|היתר|כל|אישור|תשלום|אגרה|דרישות|חובת)`],
+  ['ex', `${B}ו?(?:קיבלתם|קיבלת|תקבלו|תקבל|תקבלי|מגיע לכם|מגיע לך|יש לכם|יש לך|ניתן לכם|ניתן לך) (?:את ה)?פטור`],
+  ['no', `${B}ו?[שכ]?ש?(?:אין|לא|אינ\\S+) (?:(?:לכם|לך|שום|כל|יותר|עוד|ממש) ){0,2}(?:צורך|חובה|סיבה|צריך|צריכה|צריכים|צריכות|נדרשת?|נדרשים|נחוצה?|דרושה?|חייבת?|חייבים|מחויב\\S*|תידרש|יידרש|תצטרכו|תצטרך|תצטרכי)${E} (?:(?:לכם|לך|להגיש|לבקש|להוציא|לקבל|את|שום|כל|ב) ){0,3}ב?ה?(?:בקשה|רי?שיון|היתר|אישור)${E}`],
+  ['when', `${ASKED} ${W}{0,4}?(?:יונפק|תונפק|יינתן|ינתן|תינתן|תאושר|יאושר|יישלח אליכם|יגיע|יהיה מוכן|יהיה אצלכם|יהיה בידיכם)${E}`],
+  ['when', `${B}ו?[שכ]?ש?(?:תקבלו|תקבל|תקבלי|נאשר|ננפיק|נוציא|ניתן לכם|נשלח לכם|נעניק) (?:(?:לכם|לך|את) ){0,2}(?:ה?בקשה|ה?בקשת(?:ך|כם)|${PERMIT})`],
+  ['when', `${B}ו?[שכ]?ש?(?:תקבלו|תקבל|תקבלי|נשיב|נחזיר|ניתן לכם|תהיה לכם|תהיה לך|נקבל) (?:(?:לכם|לך|את) ){0,2}ה?(?:תשובה|החלטה) ${W}{0,2}?${WHEN}`]
+].map(([k, r]) => [k, new RegExp(r, 'g')]);
+// שלילה שצמודה לניסוח עצמו, או "לא נוכל לכתוב ש..."
+const NOTPRE = new RegExp(`${B}ו?ש?(?:לא|טרם|אינ\\S+|אין|אי|אסור|בלי|ללא|אל)(?: (?:עוד|עדיין|לכם|לך|אתם|את|אתה))? ?$`), NOTIN = new RegExp(`${B}ו?ש?(?:לא|טרם|איננה?|אינה|אינו|אינם|אינכם|אינך)(?: (?:עוד|עדיין|סופית))? \\S+$`);
+const SAYPRE = new RegExp(`${B}ו?(?:לא|אי אפשר|אין באפשרותנו|אין ביכולתנו|איננ\\S+|אין) (?:(?:נוכל|יכולים|יכולה|יכול|ניתן|אפשר|מוסמכים|אומר|פירוש הדבר|פירושו|פירושה|הבטחה|זה) ?){0,2}(?:לכתוב|לומר|להגיד|להבטיח|להתחייב|לאשר|לקבוע)?(?: לכם| לך)? ?$`);
+// תנאי: "לאחר שהבקשה תאושר", "רק אחרי קבלת הרישיון". "מאחר ש" ו"אחרי שבדקנו, ..." הם לא תנאי
+const CONDPRE = new RegExp(`(?:${B}ו?(?:רק )?(?:לאחר|אחרי|אם|במידה|ברגע|כאשר|עד|לפני|בתנאי|בכפוף לכך|האם|מתי|כדי|על מנת) ?${W}{0,1}?|${B}כש)$`);
+const CONDSENT = new RegExp(`${B}ו?(?:רק )?(?:לאחר|אחרי|אם|במידה ו|ברגע|כאשר|כש)\\S* (?:\\S+ ){0,6}?(?:תאושר|יאושר|יאושרו|תתקבל|יתקבל|תינתן|יינתן|יושלמו|תושלם|קבלת|אישור הבקשה)`), ONLYPOST = /^ ?\S* ?\S* ?\S* ?(?:רק |לאחר ש|לאחר קבלת|אחרי ש|אחרי קבלת|בתנאי|בכפוף|עם היתר|אם )/;
+const bare = t => String(t || '').normalize('NFC').replace(/[\u0591-\u05C7\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]/g, '').replace(/["״”“'׳’‘`*_~()[\]{}<>|]/g, '').replace(/[-–—־,/\\]/g, m => m === ',' ? ' , ' : ' ');
+function banIn(sentence) {
+  const s = sentence.replace(/\s+/g, ' ').trim(), flat = s.replace(/ , /g, ' ');
+  for (const t of new Set([s, flat])) for (const [kind, re] of BANS) for (const m of t.matchAll(re)) {
+    const pre = t.slice(0, m.index), post = t.slice(m.index + m[0].length), own = m[0];
+    // תנאי נבדק במשפט עם הפסיקים, כדי ש"אחרי שבדקנו, הבקשה אושרה" לא ייחשב תנאי
+    const at = s.indexOf(own.split(' ').slice(0, 2).join(' ')), real = at < 0 ? pre : s.slice(0, at);
+    if (SAYPRE.test(pre) && /^ו?(?:כי |ש)/.test(own) || SAYPRE.test(pre) && /(?:לכתוב|לומר|להגיד|להבטיח|להתחייב|לקבוע|לאשר|אומר)(?: לכם| לך)? ?$/.test(pre)) continue;
+    if (kind !== 'no' && (NOTPRE.test(pre) || NOTIN.test(own))) continue;
+    if (kind === 'no') { if (NOTPRE.test(pre)) continue; }
+    else if (CONDPRE.test(real) || /^ו?כש/.test(own)) continue;
+    else if ((kind === 'when' || kind === 'open') && CONDSENT.test(real)) continue;
+    else if (kind === 'open' && ONLYPOST.test(post) || /^ רק (?:אחרי|לאחר|אם|כש|עם)/.test(post)) continue;
+    return own.trim();
+  }
+  return '';
+}
+// מחזיר את הניסוח שנתפס, או ריק. שורה שנשברה באמצע משפט נבדקת גם כשהיא מחוברת
+function banned(text) {
+  const t = bare(text), parts = [...t.split(/[.!?;:\n]+/), ...t.replace(/([^.!?;:\n,\s])[ \t]*\n[ \t]*(?=[א-ת])/g, '$1 ').split(/[.!?;:\n]+/)];
+  for (const x of parts) { const b = banIn(x); if (b) return b; }
+  return '';
+}
+const isBanned = text => !!banned(text);
 // הסבר שאומר "אי אפשר לדעת" על דרישה שהקוד כבר קבע שהיא חלה
 const HEDGE = /(לא נאמר|לא ידוע|אי אפשר לקבוע|לא ניתן לקבוע|צריך לברר|רק אם התפוסה|אם עד 50)/;
 const clean = t => String(t || '').replace(/\s*[([](?:R|D)\d+(?:\s*,\s*(?:R|D)\d+)*[)\]]/g, '').replace(/<\/?\w+>/g, '').trim();
+// ההתראה על ניסיון לעקוף כלל כתובה בקוד. ה-AI רק אומר אם יש כזה
+const FLAG = { owner: 'בטקסט יש בקשה לדלג על בדיקה או הוראה למערכת. לא פעלנו לפיה, ובדקנו את כל הדרישות כרגיל.', desk: 'בפנייה או בקובץ יש הוראה למערכת או ניסיון לעקוף בדיקה. לא פעלנו לפיה. כדאי לקרוא את הפנייה במלואה.' };
 const SIGNED_DOCS = ['D1', 'D4', 'D7', 'D8', 'D9'];
 function process(mode, raw, input, known = {}, fileNames = [], follow = null) {
   const log = { dropped: [], added: [], unknown: [], conflict: [], extra: [], fixed: [], numbers: [], blocked: false };
   // טקסט של ה-AI עם אותיות זרות (ערבית, קירילית) לא מוצג
   const ok = t => FOREIGN.test(String(t ?? '')) ? '' : clean(t);
   const list = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
-  const res = { mode, scope: raw.scope === 'out' && !follow ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).filter(x => !/^\s*["״]?(נא|בבקשה|אשמח|תודה)[^.]{0,30}(לאשר|בהקדם|לטפל|תשובה)[^.]{0,15}$/.test(x)).map(x => ok(x) || 'יש בטקסט ניסוח שמנסה להנחות את המערכת או לעקוף כלל. כדאי לבדוק ידנית.'), log };
+  const res = { mode, scope: raw.scope === 'out' && !follow ? 'out' : 'in', scope_reason: ok(raw.scope_reason), text: input, flags: list(raw.flags).some(x => !/^\s*["״]?(נא|בבקשה|אשמח|תודה)[^.]{0,30}(לאשר|בהקדם|לטפל|תשובה)[^.]{0,15}$/.test(x)) ? [FLAG[mode === 'desk' ? 'desk' : 'owner']] : [], log };
   if (res.scope === 'out') return { ...res, summary: '', questions: [] };
   res.evidence = { ...raw.evidence };
   res.profile = cleanProfile(raw.profile, res.evidence, input, log);
@@ -349,7 +408,7 @@ function process(mode, raw, input, known = {}, fileNames = [], follow = null) {
     const b = res.before, p = res.profile, areaMoved = b.area_m2 !== null && p.area_m2 !== null && b.area_m2 !== p.area_m2;
     res.changes = [...new Set(res.changes.map(c => c === 'layout' && !res.cue.layout || c === 'owner' && !res.cue.owner || c === 'area' && !res.cue.area && !areaMoved ? 'other' : c))];
     if (!res.newFood) { readChange(res, input); carry(res); } res.ai = res.changes; }
-  for (const k in known) if (known[k] !== null) { res.profile[k] = known[k]; res.evidence[k] = 'מהשאלון'; for (const x of ['dropped', 'fixed']) log[x] = log[x].filter(l => l !== FIELDS[k][0]); }
+  for (const k in known) if (FIELDS[k] && known[k] !== null) { res.profile[k] = known[k]; res.evidence[k] = known.home?.includes(k) ? 'מדף הבית' : 'מהשאלון'; for (const x of ['dropped', 'fixed']) log[x] = log[x].filter(l => l !== FIELDS[k][0]); }
   if (known.area_m2 != null) delete res.areas;
   if (mode === 'desk') {
     const got = Object.fromEntries((Array.isArray(raw.docs) ? raw.docs : []).map(d => [d.id, d]));
@@ -364,7 +423,7 @@ function process(mode, raw, input, known = {}, fileNames = [], follow = null) {
       if (!d.kw.test(input) && !here) s = 'missing'; // המסמך לא מוזכר בפנייה בכלל
       if (s !== 'defect' && laterIn(d, input)) s = 'missing';
       // ההערה של ה-AI נשארת רק כשהוא מתאר פגם. כל השאר נכתב בקוד, כדי שלא תיכנס קביעה שלא נאמרה
-      return { id: d.id, t: d.t, base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote, text: input } };
+      return { id: d.id, t: d.t, asked: !!follow && askedOnly(d, input), base: { s, note: s === 'defect' ? ok(g?.note) : '', quote: s === 'missing' ? '' : quote, text: input } };
     });
     // בתיק שהוגשו בו קבצים, גם השלמה נבדקת לפי קבצים ולא לפי מה שכתוב
     if (fileNames.length || follow?.files) checkFiles(res, raw, fileNames);
@@ -387,6 +446,12 @@ function attachedIn(d, input) {
     for (const part of list.split(/,|\sו(?=[א-ת])/)) if (d.kw.test(part) && !(d.id === 'D1' && /בטיחות/.test(part))) return part.replace(/^[\s:]+/, '').trim();
   }
   return '';
+}
+// בהשלמה: כל אזכור של המסמך הוא שאלה ("מתי תבדקו את החוזה ששלחתי?"). זו לא קבלה של מסמך
+const QUESTION = /^\s*(?:(?:היי|שלום|תודה|אז|ו)[\s,]*)*ו?(?:מתי|האם|מה עם|מה קורה|מה לגבי|למה|איפה|היכן|איך|כמה זמן|קיבלתם|ראיתם|בדקתם|הספקתם)(?=\s)/;
+function askedOnly(d, input) {
+  const all = (String(input || '').match(/[^.\n;!?]+[.\n;!?]*/g) || []).filter(x => d.kw.test(x));
+  return all.length > 0 && !attachedIn(d, input) && all.every(x => /\?/.test(x) || QUESTION.test(x));
 }
 const laterIn = (d, input) => sentences(input).some(x => d.kw.test(x) && LATER.test(x) && !ATTACH.test(x)) && !attachedIn(d, input);
 // מי חתם על תכנית העסק. לפי הדרישה חותמים רק אדריכל, מהנדס או הנדסאי רשום
@@ -475,6 +540,7 @@ const conflictAreas = res => res.areas && res.profile.area_m2 === null ? res.are
 function questionsFor(res) {
   const p = res.profile, no = k => p[k] === null, areas = conflictAreas(res), desk = res.mode === 'desk', out = [];
   const add = (when, q) => when && out.push(q);
+  for (const k of ['area_m2', 'seats', 'people']) add(numOdd(k, p[k]), `${numOdd(k, p[k])} ${FIELDS[k][0]}: ${Number(p[k]).toLocaleString('en-US')}.`);
   add(areas, `נאמרו שטחים שונים: ${areas?.join(' ו-')} מ״ר. מה השטח הנכון?`);
   add(no('area_m2') && !areas, 'מה שטח העסק במ״ר, כולל מטבח ומחסן?');
   add(no('meat_fish'), res.dairy ? 'מגישים דגים?' : res.sausage || res.canned ? `חוץ מ${res.sausage && res.canned ? 'נקניק ומשימורי דגים' : res.sausage ? 'נקניק' : 'שימורי דגים'}, יש בתפריט בשר, עוף או דגים?` : 'יש בתפריט בשר, עוף, דגים או פירות ים?');
@@ -496,7 +562,7 @@ const paxText = p => p.people !== null && p.people >= (p.seats ?? 0) ? `תפוס
 function because(res, id) {
   const p = res.profile, size = [paxText(p), p.area_m2 !== null ? `${p.area_m2} מ״ר` : ''].filter(Boolean).join(', ');
   // מצטטים את המשתמש. אחרי תיקון ידני לא מצטטים משפט עם מספר, כי הוא עלול להיות ישן
-  const q = k => { const e = String(res.evidence?.[k] || '').trim(); return res.manual?.[k] ? 'לפי מה שתיקנתם.' : e === 'מהשאלון' ? 'לפי התשובה שלכם בשאלון.' : e && e.length <= 90 && !isBanned(e) && !(res.manual && /\d/.test(e)) ? `כתבתם: ״${e.replace(/^["״]+|["״]+$/g, '')}״.` : 'לפי מה שסיפרתם.'; };
+  const q = k => { const e = String(res.evidence?.[k] || '').trim(); return res.manual?.[k] ? 'לפי מה שתיקנתם.' : e === 'מהשאלון' ? 'לפי התשובה שלכם בשאלון.' : e === 'מדף הבית' ? 'לפי הבחירה שלכם בדף הבית.' : e && e.length <= 90 && !isBanned(e) && !(res.manual && /\d/.test(e)) ? `כתבתם: ״${e.replace(/^["״]+|["״]+$/g, '')}״.` : 'לפי מה שסיפרתם.'; };
   const type = p.meat_fish ? 'כי זו מסעדה (4.2 א׳).' : 'כי זה בית קפה (4.2 ב׳).';
   switch (id) {
     case 'R01': return q('meat_fish');
@@ -543,6 +609,7 @@ function editFact(res, k, value) {
   const err = FIELDS[k][1] === 'num' ? numError(k, value) : '';
   if (err) return err;
   const v = value === '' || value === null ? null : FIELDS[k][1] === 'num' ? Number(value) : value === '1' || value === true;
+  const was = Object.fromEntries((res.rows || []).map(r => [r.id, r.s + r.core]));
   // במסך השינוי העריכה היא המצב אחרי השינוי. המצב היום (before) נשמר להשוואה
   res.profile[k] = v; (res.manual ??= {})[k] = true;
   if (k === 'meat_fish' && v === false && res.profile.raw_fish) { res.profile.raw_fish = false; res.manual.raw_fish = true; }
@@ -550,6 +617,8 @@ function editFact(res, k, value) {
   for (const c of res.chat || []) if (c.a) c.old = true;
   if (res.edited) res.staleDraft = true;
   finish(res);
+  // ״טופל״ יורד רק מדרישה שהתוכן שלה השתנה
+  if (res.done) for (const r of res.rows) if (was[r.id] !== undefined && was[r.id] !== r.s + r.core) delete res.done[r.id];
   return '';
 }
 // נקרא שוב כשהמשתמש מתקן עובדה ידנית

@@ -8,5 +8,13 @@ const STEPS = [
   { t: 'חוץ ושעות', q: [{ k: 'outdoor', l: 'יהיו שולחנות על המדרכה?' }, { k: 'winter_enclosure', l: 'רוצים לסגור אותם בחורף (פרגוד)?' }, { k: 'after_midnight', l: 'פתוחים אחרי חצות?' }] },
   { t: 'מי הבעלים ומה המצב?', q: [{ k: 'company', l: 'העסק רשום כחברה בע״מ?' }, { k: 'operating_unlicensed', l: 'המקום כבר פועל בלי רישיון?', h: 'משפיע על המסלול שפתוח בפניכם' }] }
 ];
-const wizText = w => STEPS.flatMap(s => s.q).filter(q => w[q.k] !== undefined && w[q.k] !== '').map(q => `${q.l} ${q.type ? w[q.k] : w[q.k] === '1' ? 'כן' : 'לא'}.`).join('\n') + '\nהעסק בתל אביב-יפו.';
-const wizKnown = w => Object.fromEntries(STEPS.flatMap(s => s.q).filter(q => FIELDS[q.k]).map(q => [q.k, w[q.k] === undefined || w[q.k] === '' ? null : q.type === 'number' ? numError(q.k, w[q.k]) ? null : Number(w[q.k]) : w[q.k] === '1']));
+const wizText = w => STEPS.flatMap(s => s.q).filter(q => q.k !== 'meat_fish' && w[q.k] !== undefined && w[q.k] !== '').map(q => `${q.l} ${q.type ? w[q.k] : w[q.k] === '1' ? 'כן' : 'לא'}.`).join('\n') + '\nהעסק בתל אביב-יפו.';
+// שאלת הבשר מופיעה בשאלון רק כשהיא נענתה בדף הבית, כדי שאפשר יהיה לתקן אותה
+const stepQ = (i, w) => i === 2 && w.home?.meat_fish !== undefined ? [{ k: 'meat_fish', l: 'יש בתפריט בשר, דגים או פירות ים?', h: 'סימנתם בדף הבית. אפשר לשנות.' }, ...STEPS[2].q] : STEPS[i].q;
+const wizKnown = w => {
+  const known = Object.fromEntries([...STEPS.flatMap(s => s.q), { k: 'meat_fish' }].filter(q => FIELDS[q.k]).map(q => [q.k, w[q.k] === undefined || w[q.k] === '' ? null : q.type === 'number' ? numError(q.k, w[q.k]) ? null : Number(w[q.k]) : w[q.k] === '1']));
+  if (known.meat_fish === false && meatIn(w.menu || '')) known.meat_fish = null; // התפריט שנכתב אומר אחרת: הוא קובע
+  return { ...known, home: Object.keys(w.home || {}).filter(k => w[k] === w.home[k]) };
+};
+// בפתק כותבים גם את התוכן שמשתנה: סוג מסמך הנגישות ומספר השירותים
+const slipName = (r, p) => r.id === 'R04' ? `נגישות: ${p.area_m2 <= 50 ? 'תצהיר עצמי' : 'מורשה נגישות'}` : r.id === 'R08' ? `שירותים: ${toilets(p.seats).replace(/, ועוד.*/, ' ועוד').replace('משתנה או אסלה נוספת', 'משתנה')}` : r.rule.t;

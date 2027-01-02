@@ -85,7 +85,7 @@ async function run(mode, input, onText, signal, known, files = [], follow = null
 const ERR = { no_key: 'חסר מפתח Gemini. ב-AI Studio מגדירים אותו ב-Settings, תחת Secrets, בשם GEMINI_API_KEY.', rate_limited: 'יש כרגע עומס. נסו שוב בעוד דקה.', bad_json: 'התשובה חזרה בצורה לא תקינה ולכן לא הוצגה. נסו שוב.', stop: 'הבדיקה נעצרה.' };
 const errText = e => ERR[e?.code] || (e?.name === 'AbortError' ? ERR.stop : 'ה-AI לא ענה. נסו שוב בעוד דקה, או בחרו אחת מהדוגמאות.');
 
-const srcLine = r => [r.src, r.src2].filter(Boolean).map((k, i) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${i === 0 && r.pg ? `, ${/^\d/.test(r.pg) ? 'עמ׳ ' : ''}${r.pg}` : ''} (${SOURCES[k].date})`).join(' · ');
+const srcLine = r => (r.srcs || [[r.src, r.pg], [r.src2, r.pg2]]).filter(x => x[0]).map(([k, pg]) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>${pg ? `, ${/^\d/.test(pg) ? 'עמ׳ ' : ''}${pg}` : ''} (${SOURCES[k].date})`).join(' · ');
 const noteHTML = n => `<p class="why"><b>${esc(n.t)}</b> ${esc(n.d)}</p><p class="src">מקור: ${n.src.map(([k, at]) => `<a href="${SOURCES[k].url}" target="_blank" rel="noopener">${esc(SOURCES[k].name)}</a>, ${at} (${SOURCES[k].date})`).join(' · ')}</p>`;
 const reqHTML = (r, res, tick) => `<div class="req${tick ? ' t' : ''}${res.done?.[r.id] ? ' ok' : ''}">${tick ? `<label class="done"><input type="checkbox" data-done="${r.id}" aria-label="טופל: ${esc(r.rule.t)}"${res.done?.[r.id] ? ' checked' : ''}></label>` : ''}<div><h3>${esc(r.rule.t)}${r.rule.conflict ? '<span class="tag">סתירה בין מקורות</span>' : ''}${r.changed && r.s === 'yes' && !res.newFood ? '<span class="tag new">חדש</span>' : ''}${tick && r.s === 'ask' && !r.rule.conflict ? '<span class="tag">לברר</span>' : ''}</h3>
 <p>${esc(r.d)}</p>${r.s === 'ask' && res.shown?.[r.id] ? `<p class="why">${esc(res.shown[r.id])}</p>` : ''}<details data-r="${r.id}"${OPENED.has(r.id) ? ' open' : ''}><summary>מה עושים ומה המקור</summary><p class="act">${esc(r.rule.a)}</p>${r.s !== 'ask' && res.shown?.[r.id] ? `<p class="why">${esc(res.shown[r.id])}</p>` : ''}${r.id === 'R01' && res.dairy ? noteHTML(DAIRY_NOTE) : ''}<p class="src">מקור: ${srcLine(r.rule)}</p></details></div></div>`;
@@ -95,8 +95,8 @@ const factsHTML = res => {
   const ch = res.mode === 'change', was = k => { const v = res.before?.[k]; return !ch || res.newFood || v === null || v === undefined ? '' : `<small class="was">היום: ${v === true ? 'כן' : v === false ? 'לא' : v}</small>`; };
   return `<h3 class="grp">${ch ? 'מה הבנו: המצב אחרי השינוי' : 'מה הבנו'}</h3><p class="sub">${ch ? 'מה שתכתבו כאן הוא המצב <b>אחרי השינוי</b>. המצב היום נשמר להשוואה, ומה שהשתנה מסומן ״חדש״.' : 'טעות? תקנו כאן, והרשימה תתעדכן מיד.'}</p><div class="facts">${keys.map(k => {
     const [l, t] = FIELDS[k], v = res.profile[k], q = res.manual?.[k] ? 'תוקן ידנית' : v !== null ? res.evidence?.[k] : '';
-    return `<div><label for="f-${k}">${l}${ch ? ' <small>(אחרי השינוי)</small>' : ''}</label>${t === 'num' ? `<input id="f-${k}" data-f="${k}" type="number" min="${k === 'area_m2' ? 1 : 0}" inputmode="numeric" value="${v ?? ''}" placeholder="לא נאמר"><span class="ferr" id="e-${k}" role="alert"></span>` :
-      `<select id="f-${k}" data-f="${k}"><option value="">לא נאמר</option><option value="1"${v === true ? ' selected' : ''}>כן</option><option value="0"${v === false ? ' selected' : ''}>לא</option></select>`}${q ? (res.manual?.[k] ? `<q style="quotes:none">${q}</q>` : `<q>${esc(q)}</q>`) : ''}${was(k)}</div>`;
+    return `<div><label for="f-${k}">${l}${ch ? ' <small>(אחרי השינוי)</small>' : ''}</label>${t === 'num' ? `<input id="f-${k}" data-f="${k}" type="number" min="${k === 'area_m2' ? 1 : 0}" inputmode="numeric" value="${v ?? ''}" placeholder="לא נאמר"><span class="ferr" id="e-${k}" role="alert">${numOdd(k, v)}</span>` :
+      `<select id="f-${k}" data-f="${k}"><option value="">לא נאמר</option><option value="1"${v === true ? ' selected' : ''}>כן</option><option value="0"${v === false ? ' selected' : ''}>לא</option></select>`}${q ? (res.manual?.[k] || /^מ(השאלון|דף הבית)$/.test(q) ? `<q style="quotes:none">${esc(q)}</q>` : `<q>${esc(q)}</q>`) : ''}${was(k)}</div>`;
   }).join('')}</div>`;
 };
 const STAT = { present: 'צורף', missing: 'חסר', defect: 'לא תקין', unclear: 'לא ברור' };
@@ -147,7 +147,7 @@ function drawWiz() {
   const s = state.open, S = STEPS[s.step];
   main.innerHTML = `<div class="wizw"><div class="wiz"><div class="seg"><button aria-pressed="true">שאלון</button><button aria-pressed="false" data-free="1">לכתוב חופשי</button></div>
 <div class="bar" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i <= s.step ? 'on' : ''}"></i>`).join('')}</div><p class="sub" style="margin:0">צעד ${s.step + 1} מתוך ${STEPS.length}</p><h2 id="wh" tabindex="-1">${S.t}</h2>
-${S.q.map(q => q.type ? `<div class="fld"><label for="w-${q.k}">${q.l}</label>${q.h ? `<small>${q.h}</small>` : ''}${q.type === 'area' ? `<textarea id="w-${q.k}" data-w="${q.k}" maxlength="1500" placeholder="${q.ph || ''}">${esc(s.wiz[q.k])}</textarea>` : `<input id="w-${q.k}" data-w="${q.k}" type="${q.type}" ${q.type === 'number' ? `min="${q.k === 'area_m2' ? 1 : 0}" inputmode="numeric"` : 'maxlength="120"'} placeholder="${q.ph || ''}" value="${esc(s.wiz[q.k])}">`}${q.type === 'number' ? `<span class="ferr" role="alert">${s.nerr?.[q.k] || ''}</span>` : ''}</div>`
+${stepQ(s.step, s.wiz).map(q => q.type ? `<div class="fld"><label for="w-${q.k}">${q.l}</label>${q.h ? `<small>${q.h}</small>` : ''}${q.type === 'area' ? `<textarea id="w-${q.k}" data-w="${q.k}" maxlength="1500" placeholder="${q.ph || ''}">${esc(s.wiz[q.k])}</textarea>` : `<input id="w-${q.k}" data-w="${q.k}" type="${q.type}" ${q.type === 'number' ? `min="${q.k === 'area_m2' ? 1 : 0}" inputmode="numeric"` : 'maxlength="120"'} placeholder="${q.ph || ''}" value="${esc(s.wiz[q.k])}">`}${q.type === 'number' ? `<span class="ferr" id="n-${q.k}" role="alert">${s.nerr?.[q.k] || numOdd(q.k, s.wiz[q.k] ?? '')}</span>` : ''}</div>`
     : `<fieldset class="fld"><legend>${q.l}</legend>${q.h ? `<small>${q.h}</small>` : ''}<div class="pick" style="margin-top:8px">${YN.map(([v, l]) => `<label><input type="radio" name="w-${q.k}" data-w="${q.k}" value="${v}"${s.wiz[q.k] === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`).join('')}
 ${s.werr ? `<p class="msg">${s.werr}</p>` : ''}<div class="row"><button class="go" id="wn">${s.step === STEPS.length - 1 ? 'הפקת הדוח' : 'הלאה'}</button>${s.step ? '<button class="ghost" id="wb">חזרה</button>' : ''}</div></div><aside>${slipSeen = null, shopBox(wizProfile())}<div class="slip" id="slip" aria-live="polite">${slipHTML(wizProfile())}</div></aside></div>`;
 }
@@ -300,6 +300,7 @@ function drawRules() {
 }
 // חזית העסק: ציור שמגיב לנתונים, ופתק דרישות שמחושב באותם כללים של הדוח. בלי פנייה ל-AI
 const SIM = { area_m2: 40, seats: 25, meat_fish: false, cooking: false, outdoor: true, after_midnight: false, alcohol: false };
+const SIMSET = new Set(); // רק מה שהמשתמש נגע בו עובר לשאלון
 const SIMQ = [['meat_fish', 'בשר או דגים בתפריט'], ['cooking', 'מבשלים או מטגנים'], ['outdoor', 'שולחנות על המדרכה'], ['alcohol', 'אלכוהול'], ['after_midnight', 'פתוח אחרי חצות']];
 const simProfile = o => ({ ...Object.fromEntries(Object.keys(FIELDS).map(k => [k, null])), new_chimney: o.cooking === false ? false : null, winter_enclosure: false, raw_fish: false, ...o });
 function shopSVG(p) {
@@ -325,17 +326,17 @@ ${p.outdoor ? table(x + 34, C.sun) + table(x + 156, C.red) : ''}</svg>`;
 }
 let slipSeen = null;
 function slipHTML(p) {
-  const rows = evalRules(p, null), Y = rows.filter(r => r.s === 'yes'), A = rows.filter(r => r.s === 'ask'), ids = Y.map(r => r.id), old = slipSeen; slipSeen = ids;
+  const rows = evalRules(p, null), Y = rows.filter(r => r.s === 'yes'), A = rows.filter(r => r.s === 'ask'), now = Object.fromEntries(Y.map(r => [r.id, slipName(r, p)])), old = slipSeen; slipSeen = now;
   const a = isA(p), R2 = rows.find(r => r.id === 'R02'), days = R2.s === 'yes' ? [...R2.d.matchAll(/(\d+) (?:ימים|ימי|יום)/g)].pop()?.[1] : null;
   return `<p class="sl-t">${a === null ? 'סוג הרישיון עוד לא ידוע' : a ? 'רישיון למסעדה, פריט 4.2 א׳' : 'רישיון לבית קפה, פריט 4.2 ב׳'}</p>
 <p class="sl-n"><b>${days ?? '?'}</b><span>${days ? 'ימים לקבלת היתר, לפי המדריך העירוני' : 'המסלול עוד לבירור'}</span></p>
-<p class="sl-c">${Y.length} דרישות חלות</p><ul>${Y.map(r => `<li${old && !old.includes(r.id) ? ' class="in"' : ''}>${esc(r.rule.t)}</li>`).join('')}</ul>${A.length ? `<p class="sl-a">ועוד ${A.length} לבירור</p>` : ''}`;
+<p class="sl-c">${Y.length} דרישות חלות</p><ul>${Y.map(r => `<li${old && old[r.id] !== now[r.id] ? ' class="in"' : ''}>${esc(now[r.id])}</li>`).join('')}</ul>${A.length ? `<p class="sl-a">ועוד ${A.length} לבירור</p>` : ''}`;
 }
 function miniHTML(p, before) {
-  const Y = evalRules(p, null).filter(r => r.s === 'yes'), d = $('.sl-n b')?.textContent, n = before && Y.filter(r => !before.includes(r.id)).pop();
-  return `<b>${Y.length} דרישות${d && d !== '?' ? `, ${d} ימים` : ''}</b>${n ? `<span>נוסף: ${esc(n.rule.t)}</span>` : ''}`;
+  const Y = evalRules(p, null).filter(r => r.s === 'yes'), d = $('.sl-n b')?.textContent, n = before && (Y.filter(r => !before[r.id]).pop() || Y.filter(r => before[r.id] !== slipName(r, p)).pop());
+  return `<b>${Y.length} דרישות${d && d !== '?' ? `, ${d} ימים` : ''}</b>${n ? `<span>${before[n.id] ? 'השתנה' : 'נוסף'}: ${esc(slipName(n, p).replace(': ', ', '))}</span>` : ''}`;
 }
-const wizProfile = () => { const w = state.open.wiz, k = wizKnown(w), m = w.menu || ''; return simProfile({ ...k, meat_fish: meatIn(m) ? true : NOFISH.test(m) ? false : null }); };
+const wizProfile = () => { const w = state.open.wiz, { home, ...k } = wizKnown(w), m = w.menu || ''; return simProfile({ ...k, meat_fish: k.meat_fish ?? (meatIn(m) ? true : NOFISH.test(m) ? false : null) }); };
 const shopBox = p => `<div class="shop${p.after_midnight === true ? ' night' : ''}" id="shop">${shopSVG(p)}</div>`;
 function repaintShop(p) { const s = $('#shop'); if (s) { s.innerHTML = shopSVG(p); const n = p.after_midnight === true; s.classList.toggle('night', n); $('.hero')?.classList.toggle('night', n); document.body.classList.toggle('nt', n && state.tab === 'home'); } const was = slipSeen; if ($('#slip')) $('#slip').innerHTML = slipHTML(p); if ($('#mini')) $('#mini').innerHTML = miniHTML(p, was); }
 function drawHome() {
@@ -352,12 +353,13 @@ ${shopBox(p)}<div class="slipw"><div class="slip" id="slip" aria-live="polite">$
   $('#mini').innerHTML = miniHTML(p);
 }
 function simToWiz() {
-  const b = v => v ? '1' : '0';
-  Object.assign(state.open, { wiz: { ...state.open.wiz, area_m2: String(SIM.area_m2), seats: String(SIM.seats), cooking: b(SIM.cooking), outdoor: b(SIM.outdoor), after_midnight: b(SIM.after_midnight), alcohol: b(SIM.alcohol), menu: SIM.meat_fish ? 'קפה, כריכים ומנות עם בשר.' : 'קפה, מאפים, כריכי גבינה וסלטים. בלי בשר ובלי דגים.' }, step: 0, free: false, view: false, res: null, error: '' }); save(); location.hash = 'open';
+  const home = Object.fromEntries([...SIMSET].map(k => [k, typeof SIM[k] === 'number' ? String(SIM[k]) : SIM[k] ? '1' : '0'])), w = { ...state.open.wiz };
+  for (const k in w.home || {}) if (w[k] === w.home[k]) delete w[k]; // בחירה קודמת מדף הבית, שלא תוקנה בשאלון
+  Object.assign(state.open, { wiz: { ...w, ...home, home }, step: 0, free: false, view: false, res: null, error: '' }); save(); location.hash = 'open';
 }
 document.addEventListener('input', e => {
-  const k = e.target.dataset?.sim; if (k) { SIM[k] = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value); const v = $('#v-' + k); if (v) v.textContent = k === 'area_m2' ? SIM[k] + ' מ״ר' : SIM[k]; repaintShop(simProfile(SIM)); }
-  else if (e.target.dataset?.w) setTimeout(() => $('#shop') && repaintShop(wizProfile()));
+  const k = e.target.dataset?.sim; if (k) { SIMSET.add(k); SIM[k] = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value); const v = $('#v-' + k); if (v) v.textContent = k === 'area_m2' ? SIM[k] + ' מ״ר' : SIM[k]; repaintShop(simProfile(SIM)); }
+  else if (e.target.dataset?.w) { const k = e.target.dataset.w, n = $('#n-' + k); if (n) n.textContent = numOdd(k, e.target.value); setTimeout(() => $('#shop') && repaintShop(wizProfile())); }
 });
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -388,7 +390,7 @@ document.addEventListener('click', async e => {
     const s = state.open; s.werr = '';
     const bad = STEPS[s.step].q.filter(q => q.type === 'number').map(q => [q.k, numError(q.k, s.wiz[q.k])]).filter(x => x[1]);
     s.nerr = Object.fromEntries(bad); if (bad.length) { draw(); return $('#w-' + bad[0][0]).focus(); }
-    if (s.step === 2 && !(s.wiz.menu || '').trim()) { s.werr = 'כתבו לפחות כמה מילים על התפריט. בלי זה אי אפשר לדעת איזה רישיון צריך.'; return draw(); }
+    if (s.step === 2 && !(s.wiz.menu || '').trim() && !s.wiz.meat_fish) { s.werr = 'כתבו לפחות כמה מילים על התפריט. בלי זה אי אפשר לדעת איזה רישיון צריך.'; return draw(); }
     if (s.step < STEPS.length - 1) { s.step++; save(); draw(); $('#wh').focus(); scrollTo(0, 0); }
     else { s.view = true; draw(); scrollTo(0, 0); go('open', wizText(s.wiz), wizKnown(s.wiz)); }
   }
